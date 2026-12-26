@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <vector>
@@ -560,4 +562,266 @@ TEST_CASE("Slanted box") {
     vesin_free(&neighbors);
 }
 
-// TODO: tests for full NL
+namespace {
+
+// Brute-force O(N^2) reference for non-periodic and orthorhombic periodic boxes,
+// using the exact `(r_j - r_i) + shift` and `((vx*vx) + (vy*vy)) + (vz*vz)` order.
+std::vector<Pair> brute_force_reference(
+    const std::vector<std::array<double, 3>>& points,
+    const double box[3][3],
+    const bool periodic[3],
+    double cutoff,
+    bool full_list
+) {
+    const double cutoff2 = cutoff * cutoff;
+    int32_t max_s[3] = {
+        periodic[0] ? static_cast<int32_t>(std::ceil(cutoff / std::abs(box[0][0]))) + 1 : 0,
+        periodic[1] ? static_cast<int32_t>(std::ceil(cutoff / std::abs(box[1][1]))) + 1 : 0,
+        periodic[2] ? static_cast<int32_t>(std::ceil(cutoff / std::abs(box[2][2]))) + 1 : 0,
+    };
+
+    std::vector<Pair> expected;
+    const size_t n = points.size();
+    for (size_t i = 0; i < n; i++) {
+        for (size_t j = 0; j < n; j++) {
+            for (int32_t sx = -max_s[0]; sx <= max_s[0]; sx++) {
+                for (int32_t sy = -max_s[1]; sy <= max_s[1]; sy++) {
+                    for (int32_t sz = -max_s[2]; sz <= max_s[2]; sz++) {
+                        if (i == j && sx == 0 && sy == 0 && sz == 0) {
+                            continue;
+                        }
+                        if (!full_list) {
+                            if (i > j) {
+                                continue;
+                            }
+                            if (i == j) {
+                                int32_t total = sx + sy + sz;
+                                if (total < 0 || (total == 0 && (sz < 0 || (sz == 0 && sy < 0)))) {
+                                    continue;
+                                }
+                            }
+                        }
+                        double shift_x = sx * box[0][0] + sy * box[1][0] + sz * box[2][0];
+                        double shift_y = sx * box[0][1] + sy * box[1][1] + sz * box[2][1];
+                        double shift_z = sx * box[0][2] + sy * box[1][2] + sz * box[2][2];
+                        double vx = (points[j][0] - points[i][0]) + shift_x;
+                        double vy = (points[j][1] - points[i][1]) + shift_y;
+                        double vz = (points[j][2] - points[i][2]) + shift_z;
+                        double d2 = (vx * vx + vy * vy) + vz * vz;
+                        if (d2 < cutoff2) {
+                            Pair pair;
+                            pair.i = i;
+                            pair.j = j;
+                            pair.shift = {sx, sy, sz};
+                            pair.distance = std::sqrt(d2);
+                            pair.vector = {vx, vy, vz};
+                            if (!full_list) {
+                                pair.canonicalize();
+                            }
+                            expected.push_back(pair);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    std::sort(expected.begin(), expected.end(), by_canonical_key);
+    return expected;
+}
+
+void check_against_brute_force(
+    const std::vector<std::array<double, 3>>& points,
+    const double box[3][3],
+    const bool periodic[3],
+    double cutoff,
+    bool full_list,
+    bool return_shifts,
+    bool return_distances,
+    bool return_vectors,
+    int32_t n_threads = 1
+) {
+    VesinOptions options{};
+    options.cutoff = cutoff;
+    options.full = full_list;
+    options.sorted = false;
+    options.padded_to = 0;
+    options.algorithm = VesinCellList;
+    options.skin = 0.0;
+    options.n_threads = n_threads;
+    options.return_shifts = return_shifts;
+    options.return_distances = return_distances;
+    options.return_vectors = return_vectors;
+
+    VesinNeighborList neighbors;
+    const char* error_message = nullptr;
+    const double (*pts)[3] = points.empty()
+        ? nullptr
+        : reinterpret_cast<const double (*)[3]>(points.data());
+
+    auto status = vesin_neighbors(
+        pts,
+        points.size(),
+        box,
+        periodic,
+        {VesinDeviceKind::VesinCPU, 0},
+        nullptr,
+        options,
+        &neighbors,
+        &error_message
+    );
+    REQUIRE(status == VESIN_SUCCESS);
+    REQUIRE(error_message == nullptr);
+
+    auto expected = brute_force_reference(points, box, periodic, cutoff, full_list);
+    REQUIRE(neighbors.length == expected.size());
+
+    std::vector<Pair> actual(neighbors.length);
+    for (size_t k = 0; k < neighbors.length; k++) {
+        actual[k].i = neighbors.pairs[k][0];
+        actual[k].j = neighbors.pairs[k][1];
+        if (return_shifts) {
+            actual[k].shift = {neighbors.shifts[k][0], neighbors.shifts[k][1], neighbors.shifts[k][2]};
+        }
+        if (return_distances) {
+            actual[k].distance = neighbors.distances[k];
+        }
+        if (return_vectors) {
+            actual[k].vector = {neighbors.vectors[k][0], neighbors.vectors[k][1], neighbors.vectors[k][2]};
+        }
+        if (!full_list) {
+            actual[k].canonicalize();
+        }
+    }
+    std::sort(actual.begin(), actual.end(), by_canonical_key);
+
+    for (size_t k = 0; k < expected.size(); k++) {
+        REQUIRE(actual[k].i == expected[k].i);
+        REQUIRE(actual[k].j == expected[k].j);
+        if (return_shifts) {
+            REQUIRE(actual[k].shift == expected[k].shift);
+        }
+        if (return_distances) {
+            if (periodic[0] || periodic[1] || periodic[2]) {
+                CHECK_THAT(actual[k].distance, WithinAbs(expected[k].distance, 1e-13));
+            } else {
+                CHECK_THAT(actual[k].distance, WithinULP(expected[k].distance, 0));
+            }
+        }
+        if (return_vectors) {
+            if (periodic[0] || periodic[1] || periodic[2]) {
+                CHECK_THAT(actual[k].vector[0], WithinAbs(expected[k].vector[0], 1e-13));
+                CHECK_THAT(actual[k].vector[1], WithinAbs(expected[k].vector[1], 1e-13));
+                CHECK_THAT(actual[k].vector[2], WithinAbs(expected[k].vector[2], 1e-13));
+            } else {
+                CHECK_THAT(actual[k].vector[0], WithinULP(expected[k].vector[0], 0));
+                CHECK_THAT(actual[k].vector[1], WithinULP(expected[k].vector[1], 0));
+                CHECK_THAT(actual[k].vector[2], WithinULP(expected[k].vector[2], 0));
+            }
+        }
+    }
+
+    vesin_free(&neighbors);
+}
+
+} // namespace
+
+TEST_CASE("Cell-list segment edge lengths, chunk boundaries, and all 4-lane masks") {
+    // Non-periodic points in a single cell exercise every SIMD remainder (0..3),
+    // chunk boundary (127, 128, 129, 130, 131, 132, 260), and all 16 4-bit movemasks.
+    double box[3][3] = {{0}};
+    bool periodic[3] = {false, false, false};
+
+    SECTION("All 16 4-bit hit masks in one segment") {
+        // Point 0 sits at the origin; points 1..64 form 16 groups of 4 where lane b of
+        // group m is inside cutoff (1.0 < 2.0) iff ((m >> b) & 1) != 0, else outside (5.0).
+        std::vector<std::array<double, 3>> points;
+        points.push_back({0.0, 0.0, 0.0});
+        for (uint32_t m = 0; m < 16; m++) {
+            for (uint32_t b = 0; b < 4; b++) {
+                bool hit = ((m >> b) & 1u) != 0;
+                double dist = hit ? (0.5 + 0.01 * static_cast<double>(m * 4 + b)) : 5.0;
+                points.push_back({dist, 0.0, 0.0});
+            }
+        }
+        for (bool full : {false, true}) {
+            for (int flags = 0; flags < 8; flags++) {
+                check_against_brute_force(
+                    points, box, periodic, /*cutoff=*/2.0, full,
+                    (flags & 4) != 0, (flags & 2) != 0, (flags & 1) != 0
+                );
+            }
+        }
+    }
+
+    SECTION("Segment lengths across SIMD remainders and FILL_CHUNK=128 boundary") {
+        const size_t sizes[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 127, 128, 129, 130, 131, 132, 260};
+        for (size_t n : sizes) {
+            std::vector<std::array<double, 3>> points;
+            points.reserve(n);
+            uint64_t state = 0x564553494EULL + n;
+            auto next_coord = [&]() {
+                state ^= state >> 12;
+                state ^= state << 25;
+                state ^= state >> 27;
+                double u = static_cast<double>((state * 2685821657736338717ULL) >> 11) * (1.0 / 9007199254740992.0);
+                return -2.5 + 5.0 * u;
+            };
+            for (size_t i = 0; i < n; i++) {
+                points.push_back({next_coord(), next_coord(), next_coord()});
+            }
+            check_against_brute_force(points, box, periodic, /*cutoff=*/1.75, /*full=*/true, true, true, true);
+            check_against_brute_force(points, box, periodic, /*cutoff=*/1.75, /*full=*/false, true, true, true);
+            check_against_brute_force(points, box, periodic, /*cutoff=*/1.75, /*full=*/true, true, false, false);
+        }
+    }
+}
+
+TEST_CASE("Exact cutoff boundary and periodic shifts parity") {
+    SECTION("Strict less-than cutoff boundary (d2 == cutoff2 excluded)") {
+        const double cutoff = 2.0;
+        const double below = std::nextafter(cutoff, 0.0);
+        const double above = std::nextafter(cutoff, std::numeric_limits<double>::infinity());
+
+        // Place candidates across lanes 0..7 to test both SIMD and tail lanes.
+        std::vector<std::array<double, 3>> points = {
+            {0.0, 0.0, 0.0},
+            {below, 0.0, 0.0},
+            {cutoff, 0.0, 0.0},
+            {above, 0.0, 0.0},
+            {0.0, below, 0.0},
+            {0.0, cutoff, 0.0},
+            {0.0, 0.0, below},
+            {0.0, 0.0, cutoff},
+            {0.0, 0.0, above},
+        };
+        double box[3][3] = {{0}};
+        bool periodic[3] = {false, false, false};
+
+        check_against_brute_force(points, box, periodic, cutoff, /*full=*/true, true, true, true);
+        check_against_brute_force(points, box, periodic, cutoff, /*full=*/false, true, true, true);
+    }
+
+    SECTION("Periodic orthorhombic box with multi-cell shifts and thread parity") {
+        double box[3][3] = {
+            {10.0, 0.0, 0.0},
+            {0.0, 10.0, 0.0},
+            {0.0, 0.0, 10.0},
+        };
+        bool periodic[3] = {true, true, true};
+        std::vector<std::array<double, 3>> points;
+        uint64_t state = 0xBEEF1234ULL;
+        auto next_u = [&]() {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            return static_cast<double>((state * 2685821657736338717ULL) >> 11) * (1.0 / 9007199254740992.0);
+        };
+        // Include out-of-box coordinates to stress periodic wrap shifts.
+        for (size_t i = 0; i < 180; i++) {
+            points.push_back({-5.0 + 20.0 * next_u(), -5.0 + 20.0 * next_u(), -5.0 + 20.0 * next_u()});
+        }
+        check_against_brute_force(points, box, periodic, /*cutoff=*/3.1, /*full=*/true, true, true, true, 1);
+        check_against_brute_force(points, box, periodic, /*cutoff=*/3.1, /*full=*/false, true, true, true, 1);
+        check_against_brute_force(points, box, periodic, /*cutoff=*/3.1, /*full=*/true, true, true, true, 4);
+    }
+}
