@@ -1,17 +1,12 @@
+# Portable Bazel module. Provide local Rattle & proofs checkouts via
+# gitignored `.bazelrc.local` or CLI flags:
+#   --override_module=rattle="$RATTLE_DSP/rattle"
+#   --override_module=rattle_dsp_proofs="$RATTLE_DSP/proofs"
+
 module(name = "vesin_rattle_opt")
 
 bazel_dep(name = "rattle")
-local_path_override(
-    module_name = "rattle",
-    path = "/home/offlineartisan/rattle/rattle",
-)
-
 bazel_dep(name = "rattle_dsp_proofs")
-local_path_override(
-    module_name = "rattle_dsp_proofs",
-    path = "/home/offlineartisan/rattle/proofs",
-)
-
 bazel_dep(name = "rules_cc", version = "0.2.18")
 bazel_dep(name = "rules_rust", version = "0.74.0")
 bazel_dep(name = "rules_shell", version = "0.8.0")

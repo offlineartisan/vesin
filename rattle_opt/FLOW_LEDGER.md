@@ -2,7 +2,7 @@
 
 ## Step 1 — Repo Audit, Policy, Target Sheet, and Baseline
 
-- **Repository:** `Luthaf/vesin` at `/home/offlineartisan/code/rattle-scratchpad/vesin`
+- **Repository:** `Luthaf/vesin` at `<repo>`
 - **Upstream Base:** `upstream/main` (`9309419`, *"Install a CUDA version of JAX when possible in tests"*)
 - **Effective License:** `BSD-3-Clause` (root `LICENSE` and all touched files under `vesin/src/cpu/` and `vesin/tests/`). Permissive; `rattle-opt` stays local unless requested.
 - **AI Policy:** None stated in repository (`README.md`, `LICENSE`, `.github/`).

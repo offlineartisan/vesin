@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 RO="$ROOT/rattle_opt"
 CACHE="${RATTLE_BAZEL_DISK_CACHE:-$HOME/.cache/rattle-bazel-disk-cache}"
-RATTLE_DSP="${RATTLE_DSP:-/home/offlineartisan/rattle}"
+RATTLE_DSP="${RATTLE_DSP:-${RATTLE_DSP:-$HOME/rattle}}"
 SCRATCH="${VESIN_CHECK_DIR:-$HOME/scratch/vesin-check-run}"
 
 cleanup() { rm -rf "$SCRATCH"; }
@@ -13,8 +13,8 @@ mkdir -p "$SCRATCH"
 
 echo "=== [1/7] Rattle proofs (dsp_core, vesin_base, vesin_opt) + libvesin_rattle.so ==="
 (cd "$RO" && \
-    bazel test --disk_cache="$CACHE" @rattle_dsp_proofs//dsp_core:dsp_core_test //base/... //opt/... && \
-    bazel build --disk_cache="$CACHE" //:vesin_bridge //:libvesin_rattle.so)
+    bazel test --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --disk_cache="$CACHE" @rattle_dsp_proofs//dsp_core:dsp_core_test //base/... //opt/... && \
+    bazel build --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --disk_cache="$CACHE" //:vesin_bridge //:libvesin_rattle.so)
 cp -f "$RO/bazel-bin/libvesin_rattle.so" "$SCRATCH/"
 
 echo "=== [2/7] Zero axioms & zero dsp_core duplicates ==="
