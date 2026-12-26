@@ -1,0 +1,388 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! `vesin_opt`: 4-lane AVX2 `f64x4` shifted squared-distance and cutoff-filtering kernels
+//! proved 0-ULP bit-equivalent (Regime B) to `vesin_base`, reusing
+//! `@rattle_dsp_proofs//dsp_core::{load_f64x4, store_f64x4, sub64, add64, mul64, sqrt64_total}`.
+
+use core::simd::StdFloat;
+use core::simd::prelude::*;
+use dsp_core::{add64, load_f64x4, mul64, sqrt64_total, store_f64x4, sub64};
+
+ghost { from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64 };
+ghost { from Rattle.vesin_base.specs use cell_dist2_64, count_prefix, dist_sqrt64, is_hit64, shifted_delta64 };
+ghost { from native.List use get_or };
+
+/// Exact non-FMA 4-lane binary64 shifted displacement & squared distance.
+#[inline(always)]
+pub fn cell_dist2_f64x4(
+    x: f64x4,
+    y: f64x4,
+    z: f64x4,
+    xi: f64x4,
+    yi: f64x4,
+    zi: f64x4,
+    sx: f64x4,
+    sy: f64x4,
+    sz: f64x4,
+) -> (f64x4, f64x4, f64x4, f64x4)
+    ensures {
+        (l : ℕ) → l < 4 →
+            (clane_f64 result.0 l ≡ shifted_delta64 (lane_f64 x l) (lane_f64 xi l) (lane_f64 sx l))
+            × (clane_f64 result.1 l ≡ shifted_delta64 (lane_f64 y l) (lane_f64 yi l) (lane_f64 sy l))
+            × (clane_f64 result.2 l ≡ shifted_delta64 (lane_f64 z l) (lane_f64 zi l) (lane_f64 sz l))
+            × (clane_f64 result.3 l ≡ cell_dist2_64
+                (lane_f64 x l) (lane_f64 y l) (lane_f64 z l)
+                (lane_f64 xi l) (lane_f64 yi l) (lane_f64 zi l)
+                (lane_f64 sx l) (lane_f64 sy l) (lane_f64 sz l))
+    }
+{
+    let dx = x - xi;
+    let dy = y - yi;
+    let dz = z - zi;
+    let vx = dx + sx;
+    let vy = dy + sy;
+    let vz = dz + sz;
+    let vx2 = vx * vx;
+    let vy2 = vy * vy;
+    let vz2 = vz * vz;
+    let xy2 = vx2 + vy2;
+    let d2 = xy2 + vz2;
+    (vx, vy, vz, d2)
+}
+
+/// 4-lane `f64x4` shifted squared-distance kernel proved 0-ULP equivalent to `vesin_cell_dist2_base`.
+#[inline(never)]
+pub fn vesin_cell_dist2_opt(
+    x: &[f64],
+    y: &[f64],
+    z: &[f64],
+    xi: f64,
+    yi: f64,
+    zi: f64,
+    sx: f64,
+    sy: f64,
+    sz: f64,
+    cutoff2: f64,
+    n: usize,
+    out_vx: &mut [f64],
+    out_vy: &mut [f64],
+    out_vz: &mut [f64],
+    out_d2: &mut [f64],
+) -> usize
+    requires {
+        (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+        × (n ≤ length out_vx.old)
+        × (n ≤ length out_vy.old)
+        × (n ≤ length out_vz.old)
+        × (n ≤ length out_d2.old)
+    }
+    ensures len {
+        (length out_vx.new ≡ length out_vx.old)
+        × (length out_vy.new ≡ length out_vy.old)
+        × (length out_vz.new ≡ length out_vz.old)
+        × (length out_d2.new ≡ length out_d2.old)
+    }
+    ensures count {
+        (result ≡ count_prefix x.now y.now z.now xi yi zi sx sy sz cutoff2 n)
+        × (result ≤ n)
+    }
+    ensures values {
+        (k : ℕ) → k < n →
+            (clane_f64 out_vx.new k ≡ shifted_delta64 (lane_f64 x.now k) xi sx)
+            × (clane_f64 out_vy.new k ≡ shifted_delta64 (lane_f64 y.now k) yi sy)
+            × (clane_f64 out_vz.new k ≡ shifted_delta64 (lane_f64 z.now k) zi sz)
+            × (clane_f64 out_d2.new k ≡ cell_dist2_64
+                (lane_f64 x.now k) (lane_f64 y.now k) (lane_f64 z.now k)
+                xi yi zi sx sy sz)
+    }
+{
+    let xi_v = f64x4::splat(xi);
+    let yi_v = f64x4::splat(yi);
+    let zi_v = f64x4::splat(zi);
+    let sx_v = f64x4::splat(sx);
+    let sy_v = f64x4::splat(sy);
+    let sz_v = f64x4::splat(sz);
+    let cut2_v = f64x4::splat(cutoff2);
+
+    let mut count: usize = 0;
+    let mut j: usize = 0;
+    'simd: while j + 4 <= n {
+        let xv = load_f64x4(x, j);
+        let yv = load_f64x4(y, j);
+        let zv = load_f64x4(z, j);
+        let (vxv, vyv, vzv, d2v) = cell_dist2_f64x4(xv, yv, zv, xi_v, yi_v, zi_v, sx_v, sy_v, sz_v);
+        store_f64x4(out_vx, j, vxv);
+        store_f64x4(out_vy, j, vyv);
+        store_f64x4(out_vz, j, vzv);
+        store_f64x4(out_d2, j, d2v);
+        let mask = d2v.simd_lt(cut2_v);
+        let b0: usize = if mask.test(0) { 1 } else { 0 };
+        let b1: usize = if mask.test(1) { 1 } else { 0 };
+        let b2: usize = if mask.test(2) { 1 } else { 0 };
+        let b3: usize = if mask.test(3) { 1 } else { 0 };
+        count = count + b0 + b1 + b2 + b3;
+        j += 4;
+    }
+    'tail: while j < n {
+        let vx = add64(sub64(x[j], xi), sx);
+        let vy = add64(sub64(y[j], yi), sy);
+        let vz = add64(sub64(z[j], zi), sz);
+        let d2 = add64(add64(mul64(vx, vx), mul64(vy, vy)), mul64(vz, vz));
+        out_vx[j] = vx;
+        out_vy[j] = vy;
+        out_vz[j] = vz;
+        out_d2[j] = d2;
+        if d2 < cutoff2 {
+            count += 1;
+        }
+        j += 1;
+    }
+    count
+}
+
+/// 4-lane `f64x4` cutoff-hit counter proved 0-ULP equivalent to `vesin_count_in_range_base`.
+#[inline(never)]
+pub fn vesin_count_in_range_opt(
+    x: &[f64],
+    y: &[f64],
+    z: &[f64],
+    xi: f64,
+    yi: f64,
+    zi: f64,
+    sx: f64,
+    sy: f64,
+    sz: f64,
+    cutoff2: f64,
+    n: usize,
+) -> usize
+    requires {
+        (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+    }
+    ensures {
+        (result ≡ count_prefix x.now y.now z.now xi yi zi sx sy sz cutoff2 n)
+        × (result ≤ n)
+    }
+{
+    let xi_v = f64x4::splat(xi);
+    let yi_v = f64x4::splat(yi);
+    let zi_v = f64x4::splat(zi);
+    let sx_v = f64x4::splat(sx);
+    let sy_v = f64x4::splat(sy);
+    let sz_v = f64x4::splat(sz);
+    let cut2_v = f64x4::splat(cutoff2);
+
+    let mut count: usize = 0;
+    let mut j: usize = 0;
+    'simd: while j + 4 <= n {
+        let xv = load_f64x4(x, j);
+        let yv = load_f64x4(y, j);
+        let zv = load_f64x4(z, j);
+        let (_, _, _, d2v) = cell_dist2_f64x4(xv, yv, zv, xi_v, yi_v, zi_v, sx_v, sy_v, sz_v);
+        let mask = d2v.simd_lt(cut2_v);
+        let b0: usize = if mask.test(0) { 1 } else { 0 };
+        let b1: usize = if mask.test(1) { 1 } else { 0 };
+        let b2: usize = if mask.test(2) { 1 } else { 0 };
+        let b3: usize = if mask.test(3) { 1 } else { 0 };
+        count = count + b0 + b1 + b2 + b3;
+        j += 4;
+    }
+    'tail: while j < n {
+        let vx = add64(sub64(x[j], xi), sx);
+        let vy = add64(sub64(y[j], yi), sy);
+        let vz = add64(sub64(z[j], zi), sz);
+        let d2 = add64(add64(mul64(vx, vx), mul64(vy, vy)), mul64(vz, vz));
+        if d2 < cutoff2 {
+            count += 1;
+        }
+        j += 1;
+    }
+    count
+}
+
+/// 4-lane `f64x4` single-pass filtered compaction proved 0-ULP equivalent to `vesin_filter_chunk_base`.
+#[inline(never)]
+pub fn vesin_filter_chunk_opt(
+    x: &[f64],
+    y: &[f64],
+    z: &[f64],
+    xi: f64,
+    yi: f64,
+    zi: f64,
+    sx: f64,
+    sy: f64,
+    sz: f64,
+    cutoff2: f64,
+    n: usize,
+    out_idx: &mut [u32],
+    out_vx: &mut [f64],
+    out_vy: &mut [f64],
+    out_vz: &mut [f64],
+    out_d2: &mut [f64],
+) -> usize
+    requires {
+        (n ≤ 128)
+        × (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+        × (n ≤ length out_idx.old)
+        × (n ≤ length out_vx.old)
+        × (n ≤ length out_vy.old)
+        × (n ≤ length out_vz.old)
+        × (n ≤ length out_d2.old)
+    }
+    ensures len {
+        (length out_idx.new ≡ length out_idx.old)
+        × (length out_vx.new ≡ length out_vx.old)
+        × (length out_vy.new ≡ length out_vy.old)
+        × (length out_vz.new ≡ length out_vz.old)
+        × (length out_d2.new ≡ length out_d2.old)
+    }
+    ensures count {
+        (result ≡ count_prefix x.now y.now z.now xi yi zi sx sy sz cutoff2 n)
+        × (result ≤ n)
+    }
+    ensures hits {
+        (m : ℕ) → m < result →
+            let idx = get_or out_idx.new m 0 in
+            (idx < n)
+            × (is_hit64
+                (lane_f64 x.now idx) (lane_f64 y.now idx) (lane_f64 z.now idx)
+                xi yi zi sx sy sz cutoff2 ≡ true)
+            × (clane_f64 out_vx.new m ≡ shifted_delta64 (lane_f64 x.now idx) xi sx)
+            × (clane_f64 out_vy.new m ≡ shifted_delta64 (lane_f64 y.now idx) yi sy)
+            × (clane_f64 out_vz.new m ≡ shifted_delta64 (lane_f64 z.now idx) zi sz)
+            × (clane_f64 out_d2.new m ≡ cell_dist2_64
+                (lane_f64 x.now idx) (lane_f64 y.now idx) (lane_f64 z.now idx)
+                xi yi zi sx sy sz)
+    }
+{
+    let xi_v = f64x4::splat(xi);
+    let yi_v = f64x4::splat(yi);
+    let zi_v = f64x4::splat(zi);
+    let sx_v = f64x4::splat(sx);
+    let sy_v = f64x4::splat(sy);
+    let sz_v = f64x4::splat(sz);
+    let cut2_v = f64x4::splat(cutoff2);
+
+    let mut n_passing: usize = 0;
+    let mut j: usize = 0;
+    'simd: while j + 4 <= n {
+        let xv = load_f64x4(x, j);
+        let yv = load_f64x4(y, j);
+        let zv = load_f64x4(z, j);
+        let (vxv, vyv, vzv, d2v) = cell_dist2_f64x4(xv, yv, zv, xi_v, yi_v, zi_v, sx_v, sy_v, sz_v);
+        let mask = d2v.simd_lt(cut2_v);
+        let vx_a = vxv.to_array();
+        let vy_a = vyv.to_array();
+        let vz_a = vzv.to_array();
+        let d2_a = d2v.to_array();
+        let mut l: usize = 0;
+        'lanes: while l < 4 {
+            if mask.test(l) {
+                out_idx[n_passing] = (j + l) as u32;
+                out_vx[n_passing] = vx_a[l];
+                out_vy[n_passing] = vy_a[l];
+                out_vz[n_passing] = vz_a[l];
+                out_d2[n_passing] = d2_a[l];
+                n_passing += 1;
+            }
+            l += 1;
+        }
+        j += 4;
+    }
+    'tail: while j < n {
+        let vx = add64(sub64(x[j], xi), sx);
+        let vy = add64(sub64(y[j], yi), sy);
+        let vz = add64(sub64(z[j], zi), sz);
+        let d2 = add64(add64(mul64(vx, vx), mul64(vy, vy)), mul64(vz, vz));
+        if d2 < cutoff2 {
+            out_idx[n_passing] = j as u32;
+            out_vx[n_passing] = vx;
+            out_vy[n_passing] = vy;
+            out_vz[n_passing] = vz;
+            out_d2[n_passing] = d2;
+            n_passing += 1;
+        }
+        j += 1;
+    }
+    n_passing
+}
+
+/// 4-lane `f64x4` square root pass proved 0-ULP equivalent to `vesin_sqrt_dists_base`.
+#[inline(never)]
+pub fn vesin_sqrt_dists_opt(in_d2: &[f64], n: usize, out_d: &mut [f64])
+    requires {
+        (n ≤ length in_d2.now)
+        × (n ≤ length out_d.old)
+    }
+    ensures len { length out_d.new ≡ length out_d.old }
+    ensures values {
+        (k : ℕ) → k < n → clane_f64 out_d.new k ≡ dist_sqrt64 (lane_f64 in_d2.now k)
+    }
+{
+    let mut j: usize = 0;
+    'simd: while j + 4 <= n {
+        let v = load_f64x4(in_d2, j);
+        let s = v.sqrt();
+        store_f64x4(out_d, j, s);
+        j += 4;
+    }
+    'tail: while j < n {
+        out_d[j] = sqrt64_total(in_d2[j]);
+        j += 1;
+    }
+}
+
+#[test]
+fn test_vesin_opt_parity()
+    panics_only_if { ⊤ }
+{
+    let x = [0.0, 1.0, 3.0, 0.5, 4.0, -0.25, 2.0, 0.1, 1.1];
+    let y = [0.0, 0.0, 0.0, 0.5, 0.0, 0.25, 0.0, -0.1, 0.2];
+    let z = [0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.2, 0.3];
+    let mut bvx = [0.0; 9];
+    let mut bvy = [0.0; 9];
+    let mut bvz = [0.0; 9];
+    let mut bd2 = [0.0; 9];
+    let mut ovx = [0.0; 9];
+    let mut ovy = [0.0; 9];
+    let mut ovz = [0.0; 9];
+    let mut od2 = [0.0; 9];
+    let cb = vesin_base::vesin_cell_dist2_base(
+        &x, &y, &z, 0.1, -0.2, 0.3, 0.05, -0.05, 0.0, 2.25, 9,
+        &mut bvx, &mut bvy, &mut bvz, &mut bd2,
+    );
+    let co = vesin_cell_dist2_opt(
+        &x, &y, &z, 0.1, -0.2, 0.3, 0.05, -0.05, 0.0, 2.25, 9,
+        &mut ovx, &mut ovy, &mut ovz, &mut od2,
+    );
+    assert_eq!(cb, co);
+    let c_cnt = vesin_count_in_range_opt(&x, &y, &z, 0.1, -0.2, 0.3, 0.05, -0.05, 0.0, 2.25, 9);
+    assert_eq!(cb, c_cnt);
+    let mut idx = [0u32; 9];
+    let mut fvx = [0.0; 9];
+    let mut fvy = [0.0; 9];
+    let mut fvz = [0.0; 9];
+    let mut fd2 = [0.0; 9];
+    let cf = vesin_filter_chunk_opt(
+        &x, &y, &z, 0.1, -0.2, 0.3, 0.05, -0.05, 0.0, 2.25, 9,
+        &mut idx, &mut fvx, &mut fvy, &mut fvz, &mut fd2,
+    );
+    assert_eq!(cb, cf);
+    let mut bdist = [0.0; 9];
+    let mut odist = [0.0; 9];
+    vesin_base::vesin_sqrt_dists_base(&bd2, 9, &mut bdist);
+    vesin_sqrt_dists_opt(&od2, 9, &mut odist);
+    assert_eq!(bvx[0].to_bits(), ovx[0].to_bits());
+    assert_eq!(bvy[3].to_bits(), ovy[3].to_bits());
+    assert_eq!(bvz[7].to_bits(), ovz[7].to_bits());
+    assert_eq!(bd2[4].to_bits(), od2[4].to_bits());
+    assert_eq!(bd2[8].to_bits(), od2[8].to_bits());
+    assert_eq!(bdist[1].to_bits(), odist[1].to_bits());
+    assert_eq!(bdist[8].to_bits(), odist[8].to_bits());
+}

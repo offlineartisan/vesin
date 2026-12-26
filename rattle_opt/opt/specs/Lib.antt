@@ -1,0 +1,4 @@
+-- vesin_opt re-exports specs from vesin_base (zero duplication).
+
+pub from Rattle.vesin_base.specs use
+    cell_dist2_64, count_prefix, dist_sqrt64, hit_bit64, is_hit64, shifted_delta64

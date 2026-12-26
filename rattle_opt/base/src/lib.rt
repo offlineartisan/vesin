@@ -1,0 +1,252 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! `vesin_base`: scalar shifted-cell squared-distance and cutoff-filtering models
+//! for `vesin/src/cpu/cell_list.cpp` (`count_in_range`, `foreach_in_range`, `sqrt(d2)`),
+//! reusing `@rattle_dsp_proofs//dsp_core::{sub64, add64, mul64, sqrt64_total}`.
+
+use dsp_core::{add64, mul64, sqrt64_total, sub64};
+
+ghost { from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64 };
+ghost { from native.List use get_or };
+
+/// Scalar shifted squared-distance model computing `(vx, vy, vz, d2)` for `0..n`
+/// and returning the exact number of candidates with `d2 < cutoff2`.
+#[inline(never)]
+pub fn vesin_cell_dist2_base(
+    x: &[f64],
+    y: &[f64],
+    z: &[f64],
+    xi: f64,
+    yi: f64,
+    zi: f64,
+    sx: f64,
+    sy: f64,
+    sz: f64,
+    cutoff2: f64,
+    n: usize,
+    out_vx: &mut [f64],
+    out_vy: &mut [f64],
+    out_vz: &mut [f64],
+    out_d2: &mut [f64],
+) -> usize
+    requires {
+        (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+        × (n ≤ length out_vx.old)
+        × (n ≤ length out_vy.old)
+        × (n ≤ length out_vz.old)
+        × (n ≤ length out_d2.old)
+    }
+    ensures len {
+        (length out_vx.new ≡ length out_vx.old)
+        × (length out_vy.new ≡ length out_vy.old)
+        × (length out_vz.new ≡ length out_vz.old)
+        × (length out_d2.new ≡ length out_d2.old)
+    }
+    ensures count {
+        (result ≡ specs.count_prefix x.now y.now z.now xi yi zi sx sy sz cutoff2 n)
+        × (result ≤ n)
+    }
+    ensures values {
+        (k : ℕ) → k < n →
+            (clane_f64 out_vx.new k ≡ specs.shifted_delta64 (lane_f64 x.now k) xi sx)
+            × (clane_f64 out_vy.new k ≡ specs.shifted_delta64 (lane_f64 y.now k) yi sy)
+            × (clane_f64 out_vz.new k ≡ specs.shifted_delta64 (lane_f64 z.now k) zi sz)
+            × (clane_f64 out_d2.new k ≡ specs.cell_dist2_64
+                (lane_f64 x.now k) (lane_f64 y.now k) (lane_f64 z.now k)
+                xi yi zi sx sy sz)
+    }
+{
+    let mut count: usize = 0;
+    let mut j: usize = 0;
+    while j < n {
+        let vx = add64(sub64(x[j], xi), sx);
+        let vy = add64(sub64(y[j], yi), sy);
+        let vz = add64(sub64(z[j], zi), sz);
+        let d2 = add64(add64(mul64(vx, vx), mul64(vy, vy)), mul64(vz, vz));
+        out_vx[j] = vx;
+        out_vy[j] = vy;
+        out_vz[j] = vz;
+        out_d2[j] = d2;
+        if d2 < cutoff2 {
+            count += 1;
+        }
+        j += 1;
+    }
+    count
+}
+
+/// Scalar cutoff-hit counter modeling `count_in_range` in `vesin/src/cpu/cell_list.cpp`.
+#[inline(never)]
+pub fn vesin_count_in_range_base(
+    x: &[f64],
+    y: &[f64],
+    z: &[f64],
+    xi: f64,
+    yi: f64,
+    zi: f64,
+    sx: f64,
+    sy: f64,
+    sz: f64,
+    cutoff2: f64,
+    n: usize,
+) -> usize
+    requires {
+        (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+    }
+    ensures {
+        (result ≡ specs.count_prefix x.now y.now z.now xi yi zi sx sy sz cutoff2 n)
+        × (result ≤ n)
+    }
+{
+    let mut count: usize = 0;
+    let mut j: usize = 0;
+    while j < n {
+        let vx = add64(sub64(x[j], xi), sx);
+        let vy = add64(sub64(y[j], yi), sy);
+        let vz = add64(sub64(z[j], zi), sz);
+        let d2 = add64(add64(mul64(vx, vx), mul64(vy, vy)), mul64(vz, vz));
+        if d2 < cutoff2 {
+            count += 1;
+        }
+        j += 1;
+    }
+    count
+}
+
+/// Single-pass scalar filtered compaction modeling `foreach_in_range` with hit caching
+/// (eliminating the second recomputation of `vx, vy, vz, d2`).
+#[inline(never)]
+pub fn vesin_filter_chunk_base(
+    x: &[f64],
+    y: &[f64],
+    z: &[f64],
+    xi: f64,
+    yi: f64,
+    zi: f64,
+    sx: f64,
+    sy: f64,
+    sz: f64,
+    cutoff2: f64,
+    n: usize,
+    out_idx: &mut [u32],
+    out_vx: &mut [f64],
+    out_vy: &mut [f64],
+    out_vz: &mut [f64],
+    out_d2: &mut [f64],
+) -> usize
+    requires {
+        (n ≤ 128)
+        × (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+        × (n ≤ length out_idx.old)
+        × (n ≤ length out_vx.old)
+        × (n ≤ length out_vy.old)
+        × (n ≤ length out_vz.old)
+        × (n ≤ length out_d2.old)
+    }
+    ensures len {
+        (length out_idx.new ≡ length out_idx.old)
+        × (length out_vx.new ≡ length out_vx.old)
+        × (length out_vy.new ≡ length out_vy.old)
+        × (length out_vz.new ≡ length out_vz.old)
+        × (length out_d2.new ≡ length out_d2.old)
+    }
+    ensures count {
+        (result ≡ specs.count_prefix x.now y.now z.now xi yi zi sx sy sz cutoff2 n)
+        × (result ≤ n)
+    }
+    ensures hits {
+        (m : ℕ) → m < result →
+            let idx = get_or out_idx.new m 0 in
+            (idx < n)
+            × (specs.is_hit64
+                (lane_f64 x.now idx) (lane_f64 y.now idx) (lane_f64 z.now idx)
+                xi yi zi sx sy sz cutoff2 ≡ true)
+            × (clane_f64 out_vx.new m ≡ specs.shifted_delta64 (lane_f64 x.now idx) xi sx)
+            × (clane_f64 out_vy.new m ≡ specs.shifted_delta64 (lane_f64 y.now idx) yi sy)
+            × (clane_f64 out_vz.new m ≡ specs.shifted_delta64 (lane_f64 z.now idx) zi sz)
+            × (clane_f64 out_d2.new m ≡ specs.cell_dist2_64
+                (lane_f64 x.now idx) (lane_f64 y.now idx) (lane_f64 z.now idx)
+                xi yi zi sx sy sz)
+    }
+{
+    let mut n_passing: usize = 0;
+    let mut j: usize = 0;
+    while j < n {
+        let vx = add64(sub64(x[j], xi), sx);
+        let vy = add64(sub64(y[j], yi), sy);
+        let vz = add64(sub64(z[j], zi), sz);
+        let d2 = add64(add64(mul64(vx, vx), mul64(vy, vy)), mul64(vz, vz));
+        if d2 < cutoff2 {
+            out_idx[n_passing] = j as u32;
+            out_vx[n_passing] = vx;
+            out_vy[n_passing] = vy;
+            out_vz[n_passing] = vz;
+            out_d2[n_passing] = d2;
+            n_passing += 1;
+        }
+        j += 1;
+    }
+    n_passing
+}
+
+/// Scalar distance square-root pass reusing `dsp_core::sqrt64_total`.
+#[inline(never)]
+pub fn vesin_sqrt_dists_base(in_d2: &[f64], n: usize, out_d: &mut [f64])
+    requires {
+        (n ≤ length in_d2.now)
+        × (n ≤ length out_d.old)
+    }
+    ensures len { length out_d.new ≡ length out_d.old }
+    ensures values {
+        (k : ℕ) → k < n → clane_f64 out_d.new k ≡ specs.dist_sqrt64 (lane_f64 in_d2.now k)
+    }
+{
+    let mut j: usize = 0;
+    while j < n {
+        out_d[j] = sqrt64_total(in_d2[j]);
+        j += 1;
+    }
+}
+
+#[test]
+fn test_vesin_base_smoke()
+    panics_only_if { ⊤ }
+{
+    let x = [0.0, 1.0, 3.0, 0.5, 4.0];
+    let y = [0.0, 0.0, 0.0, 0.5, 0.0];
+    let z = [0.0, 0.0, 0.0, 0.5, 0.0];
+    let mut vx = [0.0; 5];
+    let mut vy = [0.0; 5];
+    let mut vz = [0.0; 5];
+    let mut d2 = [0.0; 5];
+    let c1 = vesin_cell_dist2_base(
+        &x, &y, &z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 5, &mut vx, &mut vy, &mut vz, &mut d2,
+    );
+    assert_eq!(c1, 3);
+    let c2 = vesin_count_in_range_base(&x, &y, &z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 5);
+    assert_eq!(c2, 3);
+    let mut idx = [0u32; 5];
+    let mut fvx = [0.0; 5];
+    let mut fvy = [0.0; 5];
+    let mut fvz = [0.0; 5];
+    let mut fd2 = [0.0; 5];
+    let c3 = vesin_filter_chunk_base(
+        &x, &y, &z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 5,
+        &mut idx, &mut fvx, &mut fvy, &mut fvz, &mut fd2,
+    );
+    assert_eq!(c3, 3);
+    assert_eq!(idx[0], 0);
+    assert_eq!(idx[1], 1);
+    assert_eq!(idx[2], 3);
+    let mut dists = [0.0; 5];
+    vesin_sqrt_dists_base(&d2, 5, &mut dists);
+    assert_eq!(dists[1], 1.0);
+    assert_eq!(dists[2], 3.0);
+}

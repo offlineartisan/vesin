@@ -1,0 +1,147 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
+from Rattle.dsp_core.specs.Lemmas.Canon use canon
+from Rattle.dsp_core.specs.Lemmas.SimdLanes64 use elem_lane_f64
+use Rattle.vesin_base.crate.needs
+from Rattle.vesin_base.specs use count_prefix_step
+from RattleGenerated.Prelude use inl, inr, ◌<◌, ◌≡◌, ◌⊎◌
+from native.List use elements, get_or, lengths
+
+pub ruleset default_tactic =
+    ( with_elements, auto, canon, at_set_same, at_set_other, elem_lane_f64, count_prefix_step )
+
+pub vesin_count_in_range_base-loop-j-preserved {𝓁} : needs.vesin_count_in_range_base-loop-j-preserved-goal {𝓁}
+vesin_count_in_range_base-loop-j-preserved known =
+    let hstep = count_prefix_step known.args.x.now known.args.y.now known.args.z.now
+        known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz
+        known.args.cutoff2 known.loop-j.j in
+    let hx = elem_lane_f64 known.args.x.now known.loop-j.j known.loop-j.j known.element-x.value omega known.element-x.is in
+    let hy = elem_lane_f64 known.args.y.now known.loop-j.j known.loop-j.j known.element-y.value omega known.element-y.is in
+    let hz = elem_lane_f64 known.args.z.now known.loop-j.j known.loop-j.j known.element-z.value omega known.element-z.is in
+    elim known.if-d2-cutoff2.branch
+    [ inl way ↦ grind (hstep, hx, hy, hz, canon, way.if-d2-cutoff2.is, way.count.is, way.count-is)
+    | inr way ↦ grind (hstep, hx, hy, hz, canon, way.if-d2-cutoff2.is, way.count-is)
+    ]
+
+pub vesin_cell_dist2_base-loop-j-preserved {𝓁} : needs.vesin_cell_dist2_base-loop-j-preserved-goal {𝓁}
+vesin_cell_dist2_base-loop-j-preserved known =
+    let hstep = count_prefix_step known.args.x.now known.args.y.now known.args.z.now
+        known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz
+        known.args.cutoff2 known.loop-j.j in
+    let hx = elem_lane_f64 known.args.x.now known.loop-j.j known.loop-j.j known.element-x.value omega known.element-x.is in
+    let hy = elem_lane_f64 known.args.y.now known.loop-j.j known.loop-j.j known.element-y.value omega known.element-y.is in
+    let hz = elem_lane_f64 known.args.z.now known.loop-j.j known.loop-j.j known.element-z.value omega known.element-z.is in
+    ( omega
+    , elim known.if-d2-cutoff2.branch
+        [ inl way ↦ omega (known.loop-j.invariant.1, way.count.is, way.count-is, known.j.is)
+        | inr way ↦ omega (known.loop-j.invariant.1, way.count-is, known.j.is)
+        ]
+    , elim known.if-d2-cutoff2.branch
+        [ inl way ↦ grind (hstep, hx, hy, hz, canon, way.if-d2-cutoff2.is, way.count.is, way.count-is)
+        | inr way ↦ grind (hstep, hx, hy, hz, canon, way.if-d2-cutoff2.is, way.count-is)
+        ]
+    , grind only (lengths, known.loop-j.invariant.3)
+    , grind only (lengths, known.loop-j.invariant.4)
+    , grind only (lengths, known.loop-j.invariant.5)
+    , grind only (lengths, known.loop-j.invariant.6)
+    , λ k lt.
+        let cases : (k < known.loop-j.j) ⊎ (k ≡ known.loop-j.j) = omega in
+        elim cases
+        [ inl ltk ↦
+            let prev = known.loop-j.invariant.7 k ltk in
+            ( grind only (prev.0, elements, ltk, known.loop-j.invariant.3, known.requires, known.loop-j-test.is)
+            , grind only (prev.1, elements, ltk, known.loop-j.invariant.4, known.requires, known.loop-j-test.is)
+            , grind only (prev.2, elements, ltk, known.loop-j.invariant.5, known.requires, known.loop-j-test.is)
+            , grind only (prev.3, elements, ltk, known.loop-j.invariant.6, known.requires, known.loop-j-test.is)
+            )
+        | inr eqk ↦
+            ( grind only (hx, canon, elements, eqk, known.loop-j.invariant.3, known.requires, known.loop-j-test.is, known.sub64.ensures, known.add64-vx.ensures)
+            , grind only (hy, canon, elements, eqk, known.loop-j.invariant.4, known.requires, known.loop-j-test.is, known.sub64-2.ensures, known.add64-vy.ensures)
+            , grind only (hz, canon, elements, eqk, known.loop-j.invariant.5, known.requires, known.loop-j-test.is, known.sub64-3.ensures, known.add64-vz.ensures)
+            , grind only (hx, hy, hz, canon, elements, eqk, known.loop-j.invariant.6, known.requires, known.loop-j-test.is,
+                known.sub64.ensures, known.add64-vx.ensures,
+                known.sub64-2.ensures, known.add64-vy.ensures,
+                known.sub64-3.ensures, known.add64-vz.ensures,
+                known.mul64.ensures, known.mul64-2.ensures, known.mul64-3.ensures,
+                known.add64.ensures, known.add64-d2.ensures)
+            )
+        ]
+    )
+
+pub vesin_filter_chunk_base-loop-j-preserved {𝓁} : needs.vesin_filter_chunk_base-loop-j-preserved-goal {𝓁}
+vesin_filter_chunk_base-loop-j-preserved known =
+    let hstep = count_prefix_step known.args.x.now known.args.y.now known.args.z.now
+        known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz
+        known.args.cutoff2 known.loop-j.j in
+    let hx = elem_lane_f64 known.args.x.now known.loop-j.j known.loop-j.j known.element-x.value omega known.element-x.is in
+    let hy = elem_lane_f64 known.args.y.now known.loop-j.j known.loop-j.j known.element-y.value omega known.element-y.is in
+    let hz = elem_lane_f64 known.args.z.now known.loop-j.j known.loop-j.j known.element-z.value omega known.element-z.is in
+    elim known.if-d2-cutoff2.branch
+    [ inl way ↦
+        ( omega
+        , omega
+        , grind (hstep, hx, hy, hz, canon, way.if-d2-cutoff2.is, way.n_passing.is, way.n_passing-is)
+        , grind only (lengths, known.loop-j.invariant.3, way.out_idx-is)
+        , grind only (lengths, known.loop-j.invariant.4, way.out_vx-is)
+        , grind only (lengths, known.loop-j.invariant.5, way.out_vy-is)
+        , grind only (lengths, known.loop-j.invariant.6, way.out_vz-is)
+        , grind only (lengths, known.loop-j.invariant.7, way.out_d2-is)
+        , λ m lt.
+            let cases : (m < known.loop-j.n_passing) ⊎ (m ≡ known.loop-j.n_passing) = omega in
+            elim cases
+            [ inl ltm ↦
+                let prev = known.loop-j.invariant.8 m ltm in
+                let hidx : get_or known.if-d2-cutoff2.out_idx m 0 ≡ get_or known.loop-j.out_idx m 0 =
+                    grind only (elements, ltm, way.out_idx-is, known.loop-j.invariant.1, known.loop-j.invariant.3, known.requires, known.loop-j-test.is) in
+                ( grind_qf only (prev.0, hidx, known.j.is)
+                , grind_qf only (prev.1, hidx)
+                , grind only (prev.2, hidx, elements, ltm, way.out_vx-is, known.loop-j.invariant.1, known.loop-j.invariant.4, known.requires, known.loop-j-test.is)
+                , grind only (prev.3, hidx, elements, ltm, way.out_vy-is, known.loop-j.invariant.1, known.loop-j.invariant.5, known.requires, known.loop-j-test.is)
+                , grind only (prev.4, hidx, elements, ltm, way.out_vz-is, known.loop-j.invariant.1, known.loop-j.invariant.6, known.requires, known.loop-j-test.is)
+                , grind only (prev.5, hidx, elements, ltm, way.out_d2-is, known.loop-j.invariant.1, known.loop-j.invariant.7, known.requires, known.loop-j-test.is)
+                )
+            | inr eqm ↦
+                let hidx : get_or known.if-d2-cutoff2.out_idx m 0 ≡ known.loop-j.j =
+                    grind only (elements, eqm, way.out_idx-is, known.loop-j.invariant.1, known.loop-j.invariant.3, known.requires, known.loop-j-test.is) in
+                ( grind_qf only (hidx, known.j.is)
+                , grind only (hidx, hx, hy, hz, canon, way.if-d2-cutoff2.is,
+                    known.sub64.ensures, known.add64-vx.ensures,
+                    known.sub64-2.ensures, known.add64-vy.ensures,
+                    known.sub64-3.ensures, known.add64-vz.ensures,
+                    known.mul64.ensures, known.mul64-2.ensures, known.mul64-3.ensures,
+                    known.add64.ensures, known.add64-d2.ensures)
+                , grind only (hidx, hx, canon, elements, eqm, way.out_vx-is, known.loop-j.invariant.1, known.loop-j.invariant.4, known.requires, known.loop-j-test.is, known.sub64.ensures, known.add64-vx.ensures)
+                , grind only (hidx, hy, canon, elements, eqm, way.out_vy-is, known.loop-j.invariant.1, known.loop-j.invariant.5, known.requires, known.loop-j-test.is, known.sub64-2.ensures, known.add64-vy.ensures)
+                , grind only (hidx, hz, canon, elements, eqm, way.out_vz-is, known.loop-j.invariant.1, known.loop-j.invariant.6, known.requires, known.loop-j-test.is, known.sub64-3.ensures, known.add64-vz.ensures)
+                , grind only (hidx, hx, hy, hz, canon, elements, eqm, way.out_d2-is, known.loop-j.invariant.1, known.loop-j.invariant.7, known.requires, known.loop-j-test.is,
+                    known.sub64.ensures, known.add64-vx.ensures,
+                    known.sub64-2.ensures, known.add64-vy.ensures,
+                    known.sub64-3.ensures, known.add64-vz.ensures,
+                    known.mul64.ensures, known.mul64-2.ensures, known.mul64-3.ensures,
+                    known.add64.ensures, known.add64-d2.ensures)
+                )
+            ]
+        )
+    | inr way ↦
+        ( omega
+        , omega
+        , grind (hstep, hx, hy, hz, canon, way.if-d2-cutoff2.is, way.n_passing-is)
+        , grind_qf only (known.loop-j.invariant.3, way.out_idx-is)
+        , grind_qf only (known.loop-j.invariant.4, way.out_vx-is)
+        , grind_qf only (known.loop-j.invariant.5, way.out_vy-is)
+        , grind_qf only (known.loop-j.invariant.6, way.out_vz-is)
+        , grind_qf only (known.loop-j.invariant.7, way.out_d2-is)
+        , λ m lt.
+            let prev = known.loop-j.invariant.8 m (omega lt) in
+            ( grind_qf only (prev.0, way.out_idx-is, known.j.is)
+            , grind_qf only (prev.1, way.out_idx-is)
+            , grind_qf only (prev.2, way.out_idx-is, way.out_vx-is)
+            , grind_qf only (prev.3, way.out_idx-is, way.out_vy-is)
+            , grind_qf only (prev.4, way.out_idx-is, way.out_vz-is)
+            , grind_qf only (prev.5, way.out_idx-is, way.out_d2-is)
+            )
+        )
+    ]

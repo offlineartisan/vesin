@@ -1,0 +1,153 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64
+from Rattle.vesin_base.specs use
+    cell_dist2_64, count_prefix, dist_sqrt64, is_hit64, shifted_delta64
+from Rattle.vesin_opt.crate.given use
+    vesin_cell_dist2_opt-given, vesin_count_in_range_opt-given,
+    vesin_filter_chunk_opt-given, vesin_sqrt_dists_opt-given
+from RattleGenerated.Prelude use length, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+
+abbrev pub vesin_cell_dist2_opt {𝓁} : vesin_cell_dist2_opt-given {𝓁, _}
+vesin_cell_dist2_opt = record {
+  simd = λ now.
+    (now.j ≤ now.n)
+    × (now.count ≤ now.j)
+    × (now.count ≡ count_prefix now.x.now now.y.now now.z.now
+        now.xi now.yi now.zi now.sx now.sy now.sz now.cutoff2 now.j)
+    × (length now.out_vx.old ≡ length now.args.out_vx.old)
+    × (length now.out_vy.old ≡ length now.args.out_vy.old)
+    × (length now.out_vz.old ≡ length now.args.out_vz.old)
+    × (length now.out_d2.old ≡ length now.args.out_d2.old)
+    × ((k : ℕ) → k < now.j →
+        (clane_f64 now.out_vx.old k ≡ shifted_delta64 (lane_f64 now.x.now k) now.xi now.sx)
+        × (clane_f64 now.out_vy.old k ≡ shifted_delta64 (lane_f64 now.y.now k) now.yi now.sy)
+        × (clane_f64 now.out_vz.old k ≡ shifted_delta64 (lane_f64 now.z.now k) now.zi now.sz)
+        × (clane_f64 now.out_d2.old k ≡ cell_dist2_64
+            (lane_f64 now.x.now k) (lane_f64 now.y.now k) (lane_f64 now.z.now k)
+            now.xi now.yi now.zi now.sx now.sy now.sz));
+  simd-measure = λ now. now.n - now.j;
+  tail = λ now.
+    (now.j ≤ now.n)
+    × (now.count ≤ now.j)
+    × (now.count ≡ count_prefix now.x.now now.y.now now.z.now
+        now.xi now.yi now.zi now.sx now.sy now.sz now.cutoff2 now.j)
+    × (length now.out_vx.old ≡ length now.args.out_vx.old)
+    × (length now.out_vy.old ≡ length now.args.out_vy.old)
+    × (length now.out_vz.old ≡ length now.args.out_vz.old)
+    × (length now.out_d2.old ≡ length now.args.out_d2.old)
+    × ((k : ℕ) → k < now.j →
+        (clane_f64 now.out_vx.old k ≡ shifted_delta64 (lane_f64 now.x.now k) now.xi now.sx)
+        × (clane_f64 now.out_vy.old k ≡ shifted_delta64 (lane_f64 now.y.now k) now.yi now.sy)
+        × (clane_f64 now.out_vz.old k ≡ shifted_delta64 (lane_f64 now.z.now k) now.zi now.sz)
+        × (clane_f64 now.out_d2.old k ≡ cell_dist2_64
+            (lane_f64 now.x.now k) (lane_f64 now.y.now k) (lane_f64 now.z.now k)
+            now.xi now.yi now.zi now.sx now.sy now.sz));
+  tail-measure = λ now. now.n - now.j;
+}
+
+abbrev pub vesin_count_in_range_opt {𝓁} : vesin_count_in_range_opt-given {𝓁, _}
+vesin_count_in_range_opt = record {
+  simd = λ now.
+    (now.j ≤ now.n)
+    × (now.count ≤ now.j)
+    × (now.count ≡ count_prefix now.x.now now.y.now now.z.now
+        now.xi now.yi now.zi now.sx now.sy now.sz now.cutoff2 now.j);
+  simd-measure = λ now. now.n - now.j;
+  tail = λ now.
+    (now.j ≤ now.n)
+    × (now.count ≤ now.j)
+    × (now.count ≡ count_prefix now.x.now now.y.now now.z.now
+        now.xi now.yi now.zi now.sx now.sy now.sz now.cutoff2 now.j);
+  tail-measure = λ now. now.n - now.j;
+}
+
+abbrev pub vesin_filter_chunk_opt {𝓁} : vesin_filter_chunk_opt-given {𝓁, _}
+vesin_filter_chunk_opt = record {
+  simd = λ now.
+    (now.j ≤ now.n)
+    × (now.n_passing ≤ now.j)
+    × (now.n_passing ≡ count_prefix now.x.now now.y.now now.z.now
+        now.xi now.yi now.zi now.sx now.sy now.sz now.cutoff2 now.j)
+    × (length now.out_idx.old ≡ length now.args.out_idx.old)
+    × (length now.out_vx.old ≡ length now.args.out_vx.old)
+    × (length now.out_vy.old ≡ length now.args.out_vy.old)
+    × (length now.out_vz.old ≡ length now.args.out_vz.old)
+    × (length now.out_d2.old ≡ length now.args.out_d2.old)
+    × ((m : ℕ) → m < now.n_passing →
+        let idx = get_or now.out_idx.old m 0 in
+        (idx < now.j)
+        × (is_hit64
+            (lane_f64 now.x.now idx) (lane_f64 now.y.now idx) (lane_f64 now.z.now idx)
+            now.xi now.yi now.zi now.sx now.sy now.sz now.cutoff2 ≡ true)
+        × (clane_f64 now.out_vx.old m ≡ shifted_delta64 (lane_f64 now.x.now idx) now.xi now.sx)
+        × (clane_f64 now.out_vy.old m ≡ shifted_delta64 (lane_f64 now.y.now idx) now.yi now.sy)
+        × (clane_f64 now.out_vz.old m ≡ shifted_delta64 (lane_f64 now.z.now idx) now.zi now.sz)
+        × (clane_f64 now.out_d2.old m ≡ cell_dist2_64
+            (lane_f64 now.x.now idx) (lane_f64 now.y.now idx) (lane_f64 now.z.now idx)
+            now.xi now.yi now.zi now.sx now.sy now.sz));
+  simd-measure = λ now. now.n - now.j;
+  lanes = λ now.
+    (now.l ≤ 4)
+    × (now.j + 4 ≤ now.n)
+    × (now.n_passing ≤ now.j + now.l)
+    × (now.n_passing ≡ count_prefix now.x.now now.y.now now.z.now
+        now.xi now.yi now.zi now.sx now.sy now.sz now.cutoff2 (now.j + now.l))
+    × (length now.out_idx.old ≡ length now.args.out_idx.old)
+    × (length now.out_vx.old ≡ length now.args.out_vx.old)
+    × (length now.out_vy.old ≡ length now.args.out_vy.old)
+    × (length now.out_vz.old ≡ length now.args.out_vz.old)
+    × (length now.out_d2.old ≡ length now.args.out_d2.old)
+    × ((m : ℕ) → m < now.n_passing →
+        let idx = get_or now.out_idx.old m 0 in
+        (idx < now.j + now.l)
+        × (is_hit64
+            (lane_f64 now.x.now idx) (lane_f64 now.y.now idx) (lane_f64 now.z.now idx)
+            now.xi now.yi now.zi now.sx now.sy now.sz now.cutoff2 ≡ true)
+        × (clane_f64 now.out_vx.old m ≡ shifted_delta64 (lane_f64 now.x.now idx) now.xi now.sx)
+        × (clane_f64 now.out_vy.old m ≡ shifted_delta64 (lane_f64 now.y.now idx) now.yi now.sy)
+        × (clane_f64 now.out_vz.old m ≡ shifted_delta64 (lane_f64 now.z.now idx) now.zi now.sz)
+        × (clane_f64 now.out_d2.old m ≡ cell_dist2_64
+            (lane_f64 now.x.now idx) (lane_f64 now.y.now idx) (lane_f64 now.z.now idx)
+            now.xi now.yi now.zi now.sx now.sy now.sz));
+  lanes-measure = λ now. 4 - now.l;
+  tail = λ now.
+    (now.j ≤ now.n)
+    × (now.n_passing ≤ now.j)
+    × (now.n_passing ≡ count_prefix now.x.now now.y.now now.z.now
+        now.xi now.yi now.zi now.sx now.sy now.sz now.cutoff2 now.j)
+    × (length now.out_idx.old ≡ length now.args.out_idx.old)
+    × (length now.out_vx.old ≡ length now.args.out_vx.old)
+    × (length now.out_vy.old ≡ length now.args.out_vy.old)
+    × (length now.out_vz.old ≡ length now.args.out_vz.old)
+    × (length now.out_d2.old ≡ length now.args.out_d2.old)
+    × ((m : ℕ) → m < now.n_passing →
+        let idx = get_or now.out_idx.old m 0 in
+        (idx < now.j)
+        × (is_hit64
+            (lane_f64 now.x.now idx) (lane_f64 now.y.now idx) (lane_f64 now.z.now idx)
+            now.xi now.yi now.zi now.sx now.sy now.sz now.cutoff2 ≡ true)
+        × (clane_f64 now.out_vx.old m ≡ shifted_delta64 (lane_f64 now.x.now idx) now.xi now.sx)
+        × (clane_f64 now.out_vy.old m ≡ shifted_delta64 (lane_f64 now.y.now idx) now.yi now.sy)
+        × (clane_f64 now.out_vz.old m ≡ shifted_delta64 (lane_f64 now.z.now idx) now.zi now.sz)
+        × (clane_f64 now.out_d2.old m ≡ cell_dist2_64
+            (lane_f64 now.x.now idx) (lane_f64 now.y.now idx) (lane_f64 now.z.now idx)
+            now.xi now.yi now.zi now.sx now.sy now.sz));
+  tail-measure = λ now. now.n - now.j;
+}
+
+abbrev pub vesin_sqrt_dists_opt {𝓁} : vesin_sqrt_dists_opt-given {𝓁, _}
+vesin_sqrt_dists_opt = record {
+  simd = λ now.
+    (now.j ≤ now.n)
+    × (length now.out_d.old ≡ length now.args.out_d.old)
+    × ((k : ℕ) → k < now.j → clane_f64 now.out_d.old k ≡ dist_sqrt64 (lane_f64 now.in_d2.now k));
+  simd-measure = λ now. now.n - now.j;
+  tail = λ now.
+    (now.j ≤ now.n)
+    × (length now.out_d.old ≡ length now.args.out_d.old)
+    × ((k : ℕ) → k < now.j → clane_f64 now.out_d.old k ≡ dist_sqrt64 (lane_f64 now.in_d2.now k));
+  tail-measure = λ now. now.n - now.j;
+}

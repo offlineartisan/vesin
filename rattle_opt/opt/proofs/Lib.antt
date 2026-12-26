@@ -1,0 +1,450 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Numbers.Simd use lanes
+from Rattle.core.specs.Numbers.Simd use bools
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
+from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64
+from Rattle.dsp_core.specs.Lemmas.Canon use canon, lt_canon_l
+from Rattle.dsp_core.specs.Lemmas.SimdLanes64 use
+    elem_lane_f64, simd_add64_cc, simd_add64_cr, simd_lt64, simd_mul64_cc, simd_op64, simd_sqrt64
+from Rattle.vesin_base.specs use count_prefix_step, count_prefix_step4, hit_bit64, is_hit64
+use Rattle.vesin_opt.crate.needs
+from RattleGenerated.Prelude use Bool, cond, false, inl, inr, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from RattleIeee.Arithmetic use sub
+from RattleIeee.Float use binary64
+from native.List use elements, get_or, lengths
+from std.Path use ap
+
+pub ruleset default_tactic =
+    ( with_elements, auto, lanes, canon, at_set_same, at_set_other, elem_lane_f64, count_prefix_step )
+
+-- ============================================================================
+-- Helper: `if b { 1 } else { 0 } ≡ cond b 1 0`
+-- ============================================================================
+
+pub branch_bit :
+    (b target_b : Bool) (res : ℕ)
+    → b ≡ target_b
+    → (((b ≡ true) × (res ≡ 1)) ⊎ ((b ≡ false) × (res ≡ 0)))
+    → res ≡ cond target_b 1 0
+branch_bit _ _ _ eq br =
+    elim br
+    [ inl h ↦ grind_qf only (eq, h.0, h.1)
+    | inr h ↦ grind_qf only (eq, h.0, h.1)
+    ]
+
+-- ============================================================================
+-- 1. `cell_dist2_f64x4`
+-- ============================================================================
+
+pub cell_dist2_f64x4-returns {𝓁} : needs.cell_dist2_f64x4-returns-goal {𝓁}
+cell_dist2_f64x4-returns known l lt =
+    let hdx = simd_op64 (sub binary64) known.args.x known.args.xi known.sub-dx.result l known.sub-dx.ensures.value omega omega in
+    let hdy = simd_op64 (sub binary64) known.args.y known.args.yi known.sub-dy.result l known.sub-dy.ensures.value omega omega in
+    let hdz = simd_op64 (sub binary64) known.args.z known.args.zi known.sub-dz.result l known.sub-dz.ensures.value omega omega in
+    let hvx = simd_add64_cr known.sub-dx.result known.args.sx known.add-vx.result l known.add-vx.ensures.value omega omega in
+    let hvy = simd_add64_cr known.sub-dy.result known.args.sy known.add-vy.result l known.add-vy.ensures.value omega omega in
+    let hvz = simd_add64_cr known.sub-dz.result known.args.sz known.add-vz.result l known.add-vz.ensures.value omega omega in
+    let hvx2 = simd_mul64_cc known.add-vx.result known.add-vx.result known.mul-vx2.result l known.mul-vx2.ensures.value omega omega in
+    let hvy2 = simd_mul64_cc known.add-vy.result known.add-vy.result known.mul-vy2.result l known.mul-vy2.ensures.value omega omega in
+    let hvz2 = simd_mul64_cc known.add-vz.result known.add-vz.result known.mul-vz2.result l known.mul-vz2.ensures.value omega omega in
+    let hxy2 = simd_add64_cc known.mul-vx2.result known.mul-vy2.result known.add-xy2.result l known.add-xy2.ensures.value omega omega in
+    let hd2 = simd_add64_cc known.add-xy2.result known.mul-vz2.result known.add-d2.result l known.add-d2.ensures.value omega omega in
+    ( grind_qf only (hdx, hvx)
+    , grind_qf only (hdy, hvy)
+    , grind_qf only (hdz, hvz)
+    , grind_qf only (hdx, hdy, hdz, hvx, hvy, hvz, hvx2, hvy2, hvz2, hxy2, hd2) )
+
+-- ============================================================================
+-- 2. `vesin_sqrt_dists_opt`
+-- ============================================================================
+
+pub vesin_sqrt_dists_opt-simd-preserved {𝓁} : needs.vesin_sqrt_dists_opt-simd-preserved-goal {𝓁}
+vesin_sqrt_dists_opt-simd-preserved known =
+    ( omega
+    , grind_qf only (known.store_f64x4.ensures.len, known.simd.invariant.1)
+    , λ k lt.
+        let cases : (k < known.simd.j) ⊎ (known.simd.j ≤ k) = omega in
+        elim cases
+        [ inl ltk ↦
+            let prev = known.simd.invariant.2 k ltk in
+            let hb = known.store_f64x4.ensures.before k ltk in
+            grind_qf only (prev, hb)
+        | inr gek ↦
+            let l : ℕ = k - known.simd.j in
+            let lt4 : l < 4 = omega in
+            let eqk : known.simd.j + l ≡ k = omega in
+            let hl = known.load_f64x4-v.ensures.value l lt4 in
+            let hs = simd_sqrt64 known.load_f64x4-v.result known.sqrt-s.result l known.sqrt-s.ensures.value omega in
+            let hi = known.store_f64x4.ensures.inside l lt4 in
+            grind_qf only (eqk, hl, hs, hi)
+        ]
+    )
+
+-- ============================================================================
+-- 3. `vesin_count_in_range_opt`
+-- ============================================================================
+
+pub vesin_count_in_range_opt-simd-preserved {𝓁} : needs.vesin_count_in_range_opt-simd-preserved-goal {𝓁}
+vesin_count_in_range_opt-simd-preserved known =
+    let hstep = count_prefix_step4 known.args.x.now known.args.y.now known.args.z.now
+        known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz
+        known.args.cutoff2 known.simd.j in
+    let lane_is : (l : ℕ) → l < 4 → get_or (bools known.simd_lt-mask.result) l false ≡ is_hit64 (lane_f64 known.args.x.now (known.simd.j + l)) (lane_f64 known.args.y.now (known.simd.j + l)) (lane_f64 known.args.z.now (known.simd.j + l)) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+        λ l lt4.
+        let hlt = simd_lt64 known.cell_dist2_f64x4-d2v.result.3 known.splat-cut2_v.result known.simd_lt-mask.result l known.simd_lt-mask.ensures.value omega omega in
+        let hd2 = (known.cell_dist2_f64x4-d2v.ensures.value l lt4).3 in
+        let hx = known.load_f64x4-xv.ensures.value l lt4 in
+        let hy = known.load_f64x4-yv.ensures.value l lt4 in
+        let hz = known.load_f64x4-zv.ensures.value l lt4 in
+        let cl = lt_canon_l (lane_f64 known.cell_dist2_f64x4-d2v.result.3 l) (lane_f64 known.splat-cut2_v.result l) in
+        grind only (hlt, hd2, hx, hy, hz, cl, lanes, elements, lt4,
+            known.splat-xi_v.ensures.value, known.splat-yi_v.ensures.value, known.splat-zi_v.ensures.value,
+            known.splat-sx_v.ensures.value, known.splat-sy_v.ensures.value, known.splat-sz_v.ensures.value,
+            known.splat-cut2_v.ensures.value) in
+    let hb0 : known.if-test.b0 ≡ hit_bit64 (lane_f64 known.args.x.now known.simd.j) (lane_f64 known.args.y.now known.simd.j) (lane_f64 known.args.z.now known.simd.j) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+        let h0 : known.test.result ≡ is_hit64 (lane_f64 known.args.x.now known.simd.j) (lane_f64 known.args.y.now known.simd.j) (lane_f64 known.args.z.now known.simd.j) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+            grind only (known.test.ensures.value, lane_is 0 omega) in
+        elim known.if-test.branch
+        [ inl w ↦ grind_qf only (h0, w.if-test.is, w.b0-is)
+        | inr w ↦ grind_qf only (h0, w.if-test.is, w.b0-is)
+        ] in
+    let hb1 : known.if-test-2.b1 ≡ hit_bit64 (lane_f64 known.args.x.now (known.simd.j + 1)) (lane_f64 known.args.y.now (known.simd.j + 1)) (lane_f64 known.args.z.now (known.simd.j + 1)) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+        let h1 : known.test-2.result ≡ is_hit64 (lane_f64 known.args.x.now (known.simd.j + 1)) (lane_f64 known.args.y.now (known.simd.j + 1)) (lane_f64 known.args.z.now (known.simd.j + 1)) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+            grind only (known.test-2.ensures.value, lane_is 1 omega) in
+        elim known.if-test-2.branch
+        [ inl w ↦ grind_qf only (h1, w.if-test-2.is, w.b1-is)
+        | inr w ↦ grind_qf only (h1, w.if-test-2.is, w.b1-is)
+        ] in
+    let hb2 : known.if-test-3.b2 ≡ hit_bit64 (lane_f64 known.args.x.now (known.simd.j + 2)) (lane_f64 known.args.y.now (known.simd.j + 2)) (lane_f64 known.args.z.now (known.simd.j + 2)) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+        let h2 : known.test-3.result ≡ is_hit64 (lane_f64 known.args.x.now (known.simd.j + 2)) (lane_f64 known.args.y.now (known.simd.j + 2)) (lane_f64 known.args.z.now (known.simd.j + 2)) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+            grind only (known.test-3.ensures.value, lane_is 2 omega) in
+        elim known.if-test-3.branch
+        [ inl w ↦ grind_qf only (h2, w.if-test-3.is, w.b2-is)
+        | inr w ↦ grind_qf only (h2, w.if-test-3.is, w.b2-is)
+        ] in
+    let hb3 : known.if-test-4.b3 ≡ hit_bit64 (lane_f64 known.args.x.now (known.simd.j + 3)) (lane_f64 known.args.y.now (known.simd.j + 3)) (lane_f64 known.args.z.now (known.simd.j + 3)) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+        let h3 : known.test-4.result ≡ is_hit64 (lane_f64 known.args.x.now (known.simd.j + 3)) (lane_f64 known.args.y.now (known.simd.j + 3)) (lane_f64 known.args.z.now (known.simd.j + 3)) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+            grind only (known.test-4.ensures.value, lane_is 3 omega) in
+        elim known.if-test-4.branch
+        [ inl w ↦ grind_qf only (h3, w.if-test-4.is, w.b3-is)
+        | inr w ↦ grind_qf only (h3, w.if-test-4.is, w.b3-is)
+        ] in
+    ( omega
+    , grind (hb0, hb1, hb2, hb3)
+    , grind (hstep, hb0, hb1, hb2, hb3)
+    )
+
+pub vesin_count_in_range_opt-tail-preserved {𝓁} : needs.vesin_count_in_range_opt-tail-preserved-goal {𝓁}
+vesin_count_in_range_opt-tail-preserved known =
+    let hstep = count_prefix_step known.args.x.now known.args.y.now known.args.z.now
+        known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz
+        known.args.cutoff2 known.tail.j in
+    let hx = elem_lane_f64 known.args.x.now known.tail.j known.tail.j known.element-x.value omega known.element-x.is in
+    let hy = elem_lane_f64 known.args.y.now known.tail.j known.tail.j known.element-y.value omega known.element-y.is in
+    let hz = elem_lane_f64 known.args.z.now known.tail.j known.tail.j known.element-z.value omega known.element-z.is in
+    elim known.if-d2-cutoff2.branch
+    [ inl way ↦ grind (hstep, hx, hy, hz, canon, way.if-d2-cutoff2.is, way.count.is, way.count-is)
+    | inr way ↦ grind (hstep, hx, hy, hz, canon, way.if-d2-cutoff2.is, way.count-is)
+    ]
+
+-- ============================================================================
+-- 4. `vesin_cell_dist2_opt`
+-- ============================================================================
+
+pub vesin_cell_dist2_opt-simd-preserved {𝓁} : needs.vesin_cell_dist2_opt-simd-preserved-goal {𝓁}
+vesin_cell_dist2_opt-simd-preserved known =
+    let hstep = count_prefix_step4 known.args.x.now known.args.y.now known.args.z.now
+        known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz
+        known.args.cutoff2 known.simd.j in
+    let lane_is : (l : ℕ) → l < 4 → get_or (bools known.simd_lt-mask.result) l false ≡ is_hit64 (lane_f64 known.args.x.now (known.simd.j + l)) (lane_f64 known.args.y.now (known.simd.j + l)) (lane_f64 known.args.z.now (known.simd.j + l)) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+        λ l lt4.
+        let hlt = simd_lt64 known.cell_dist2_f64x4-vxv.result.3 known.splat-cut2_v.result known.simd_lt-mask.result l known.simd_lt-mask.ensures.value omega omega in
+        let hd2 = (known.cell_dist2_f64x4-vxv.ensures.value l lt4).3 in
+        let hx = known.load_f64x4-xv.ensures.value l lt4 in
+        let hy = known.load_f64x4-yv.ensures.value l lt4 in
+        let hz = known.load_f64x4-zv.ensures.value l lt4 in
+        let cl = lt_canon_l (lane_f64 known.cell_dist2_f64x4-vxv.result.3 l) (lane_f64 known.splat-cut2_v.result l) in
+        grind only (hlt, hd2, hx, hy, hz, cl, lanes, elements, lt4,
+            known.splat-xi_v.ensures.value, known.splat-yi_v.ensures.value, known.splat-zi_v.ensures.value,
+            known.splat-sx_v.ensures.value, known.splat-sy_v.ensures.value, known.splat-sz_v.ensures.value,
+            known.splat-cut2_v.ensures.value) in
+    let hb0 : known.if-test.b0 ≡ hit_bit64 (lane_f64 known.args.x.now known.simd.j) (lane_f64 known.args.y.now known.simd.j) (lane_f64 known.args.z.now known.simd.j) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+        let h0 : known.test.result ≡ is_hit64 (lane_f64 known.args.x.now known.simd.j) (lane_f64 known.args.y.now known.simd.j) (lane_f64 known.args.z.now known.simd.j) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+            grind only (known.test.ensures.value, lane_is 0 omega) in
+        elim known.if-test.branch
+        [ inl w ↦ grind_qf only (h0, w.if-test.is, w.b0-is)
+        | inr w ↦ grind_qf only (h0, w.if-test.is, w.b0-is)
+        ] in
+    let hb1 : known.if-test-2.b1 ≡ hit_bit64 (lane_f64 known.args.x.now (known.simd.j + 1)) (lane_f64 known.args.y.now (known.simd.j + 1)) (lane_f64 known.args.z.now (known.simd.j + 1)) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+        let h1 : known.test-2.result ≡ is_hit64 (lane_f64 known.args.x.now (known.simd.j + 1)) (lane_f64 known.args.y.now (known.simd.j + 1)) (lane_f64 known.args.z.now (known.simd.j + 1)) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+            grind only (known.test-2.ensures.value, lane_is 1 omega) in
+        elim known.if-test-2.branch
+        [ inl w ↦ grind_qf only (h1, w.if-test-2.is, w.b1-is)
+        | inr w ↦ grind_qf only (h1, w.if-test-2.is, w.b1-is)
+        ] in
+    let hb2 : known.if-test-3.b2 ≡ hit_bit64 (lane_f64 known.args.x.now (known.simd.j + 2)) (lane_f64 known.args.y.now (known.simd.j + 2)) (lane_f64 known.args.z.now (known.simd.j + 2)) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+        let h2 : known.test-3.result ≡ is_hit64 (lane_f64 known.args.x.now (known.simd.j + 2)) (lane_f64 known.args.y.now (known.simd.j + 2)) (lane_f64 known.args.z.now (known.simd.j + 2)) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+            grind only (known.test-3.ensures.value, lane_is 2 omega) in
+        elim known.if-test-3.branch
+        [ inl w ↦ grind_qf only (h2, w.if-test-3.is, w.b2-is)
+        | inr w ↦ grind_qf only (h2, w.if-test-3.is, w.b2-is)
+        ] in
+    let hb3 : known.if-test-4.b3 ≡ hit_bit64 (lane_f64 known.args.x.now (known.simd.j + 3)) (lane_f64 known.args.y.now (known.simd.j + 3)) (lane_f64 known.args.z.now (known.simd.j + 3)) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+        let h3 : known.test-4.result ≡ is_hit64 (lane_f64 known.args.x.now (known.simd.j + 3)) (lane_f64 known.args.y.now (known.simd.j + 3)) (lane_f64 known.args.z.now (known.simd.j + 3)) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+            grind only (known.test-4.ensures.value, lane_is 3 omega) in
+        elim known.if-test-4.branch
+        [ inl w ↦ grind_qf only (h3, w.if-test-4.is, w.b3-is)
+        | inr w ↦ grind_qf only (h3, w.if-test-4.is, w.b3-is)
+        ] in
+    ( omega
+    , grind (hb0, hb1, hb2, hb3)
+    , grind (hstep, hb0, hb1, hb2, hb3)
+    , grind_qf only (known.store_f64x4.ensures.len, known.simd.invariant.3)
+    , grind_qf only (known.store_f64x4-2.ensures.len, known.simd.invariant.4)
+    , grind_qf only (known.store_f64x4-3.ensures.len, known.simd.invariant.5)
+    , grind_qf only (known.store_f64x4-4.ensures.len, known.simd.invariant.6)
+    , λ k lt.
+        let cases : (k < known.simd.j) ⊎ (known.simd.j ≤ k) = omega in
+        elim cases
+        [ inl ltk ↦
+            let prev = known.simd.invariant.7 k ltk in
+            ( grind_qf only (prev.0, known.store_f64x4.ensures.before k ltk)
+            , grind_qf only (prev.1, known.store_f64x4-2.ensures.before k ltk)
+            , grind_qf only (prev.2, known.store_f64x4-3.ensures.before k ltk)
+            , grind_qf only (prev.3, known.store_f64x4-4.ensures.before k ltk)
+            )
+        | inr gek ↦
+            let l : ℕ = k - known.simd.j in
+            let lt4 : l < 4 = omega in
+            let eqk : known.simd.j + l ≡ k = omega in
+            let hc = known.cell_dist2_f64x4-vxv.ensures.value l lt4 in
+            let hx = known.load_f64x4-xv.ensures.value l lt4 in
+            let hy = known.load_f64x4-yv.ensures.value l lt4 in
+            let hz = known.load_f64x4-zv.ensures.value l lt4 in
+            let sx0 = known.store_f64x4.ensures.inside l lt4 in
+            let sy0 = known.store_f64x4-2.ensures.inside l lt4 in
+            let sz0 = known.store_f64x4-3.ensures.inside l lt4 in
+            let sd0 = known.store_f64x4-4.ensures.inside l lt4 in
+            ( grind only (eqk, hc.0, hx, sx0, lanes, elements, lt4, known.splat-xi_v.ensures.value, known.splat-sx_v.ensures.value)
+            , grind only (eqk, hc.1, hy, sy0, lanes, elements, lt4, known.splat-yi_v.ensures.value, known.splat-sy_v.ensures.value)
+            , grind only (eqk, hc.2, hz, sz0, lanes, elements, lt4, known.splat-zi_v.ensures.value, known.splat-sz_v.ensures.value)
+            , grind only (eqk, hc.3, hx, hy, hz, sd0, lanes, elements, lt4,
+                known.splat-xi_v.ensures.value, known.splat-yi_v.ensures.value, known.splat-zi_v.ensures.value,
+                known.splat-sx_v.ensures.value, known.splat-sy_v.ensures.value, known.splat-sz_v.ensures.value)
+            )
+        ]
+    )
+
+pub vesin_cell_dist2_opt-tail-preserved {𝓁} : needs.vesin_cell_dist2_opt-tail-preserved-goal {𝓁}
+vesin_cell_dist2_opt-tail-preserved known =
+    let hstep = count_prefix_step known.args.x.now known.args.y.now known.args.z.now
+        known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz
+        known.args.cutoff2 known.tail.j in
+    let hx = elem_lane_f64 known.args.x.now known.tail.j known.tail.j known.element-x.value omega known.element-x.is in
+    let hy = elem_lane_f64 known.args.y.now known.tail.j known.tail.j known.element-y.value omega known.element-y.is in
+    let hz = elem_lane_f64 known.args.z.now known.tail.j known.tail.j known.element-z.value omega known.element-z.is in
+    ( omega
+    , elim known.if-d2-cutoff2.branch
+        [ inl way ↦ omega (known.tail.invariant.1, way.count.is, way.count-is, known.j.is)
+        | inr way ↦ omega (known.tail.invariant.1, way.count-is, known.j.is)
+        ]
+    , elim known.if-d2-cutoff2.branch
+        [ inl way ↦ grind (hstep, hx, hy, hz, canon, way.if-d2-cutoff2.is, way.count.is, way.count-is)
+        | inr way ↦ grind (hstep, hx, hy, hz, canon, way.if-d2-cutoff2.is, way.count-is)
+        ]
+    , grind only (lengths, known.tail.invariant.3)
+    , grind only (lengths, known.tail.invariant.4)
+    , grind only (lengths, known.tail.invariant.5)
+    , grind only (lengths, known.tail.invariant.6)
+    , λ k lt.
+        let cases : (k < known.tail.j) ⊎ (k ≡ known.tail.j) = omega in
+        elim cases
+        [ inl ltk ↦
+            let prev = known.tail.invariant.7 k ltk in
+            ( grind only (prev.0, elements, ltk, known.tail.invariant.3, known.requires, known.tail-test.is)
+            , grind only (prev.1, elements, ltk, known.tail.invariant.4, known.requires, known.tail-test.is)
+            , grind only (prev.2, elements, ltk, known.tail.invariant.5, known.requires, known.tail-test.is)
+            , grind only (prev.3, elements, ltk, known.tail.invariant.6, known.requires, known.tail-test.is)
+            )
+        | inr eqk ↦
+            ( grind only (hx, canon, elements, eqk, known.tail.invariant.3, known.requires, known.tail-test.is, known.sub64.ensures, known.add64-vx.ensures)
+            , grind only (hy, canon, elements, eqk, known.tail.invariant.4, known.requires, known.tail-test.is, known.sub64-2.ensures, known.add64-vy.ensures)
+            , grind only (hz, canon, elements, eqk, known.tail.invariant.5, known.requires, known.tail-test.is, known.sub64-3.ensures, known.add64-vz.ensures)
+            , grind only (hx, hy, hz, canon, elements, eqk, known.tail.invariant.6, known.requires, known.tail-test.is,
+                known.sub64.ensures, known.add64-vx.ensures,
+                known.sub64-2.ensures, known.add64-vy.ensures,
+                known.sub64-3.ensures, known.add64-vz.ensures,
+                known.mul64.ensures, known.mul64-2.ensures, known.mul64-3.ensures,
+                known.add64.ensures, known.add64-d2.ensures)
+            )
+        ]
+    )
+
+-- ============================================================================
+-- 5. `vesin_filter_chunk_opt`
+-- ============================================================================
+
+pub vesin_filter_chunk_opt-lanes-preserved {𝓁} : needs.vesin_filter_chunk_opt-lanes-preserved-goal {𝓁}
+vesin_filter_chunk_opt-lanes-preserved known =
+    let idx0 : ℕ = known.simd.j + known.lanes.l in
+    let hstep = count_prefix_step known.args.x.now known.args.y.now known.args.z.now
+        known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz
+        known.args.cutoff2 idx0 in
+    let eq_next : known.simd.j + known.l.result ≡ idx0 + 1 = omega in
+    let hc = known.cell_dist2_f64x4-vxv.ensures.value known.lanes.l known.lanes-test.is in
+    let hx = known.load_f64x4-xv.ensures.value known.lanes.l known.lanes-test.is in
+    let hy = known.load_f64x4-yv.ensures.value known.lanes.l known.lanes-test.is in
+    let hz = known.load_f64x4-zv.ensures.value known.lanes.l known.lanes-test.is in
+    let hlt = simd_lt64 known.cell_dist2_f64x4-vxv.result.3 known.splat-cut2_v.result known.simd_lt-mask.result known.lanes.l known.simd_lt-mask.ensures.value omega omega in
+    let cl = lt_canon_l (lane_f64 known.cell_dist2_f64x4-vxv.result.3 known.lanes.l) (lane_f64 known.splat-cut2_v.result known.lanes.l) in
+    let htest : known.test.result ≡ is_hit64 (lane_f64 known.args.x.now idx0) (lane_f64 known.args.y.now idx0) (lane_f64 known.args.z.now idx0) known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz known.args.cutoff2 =
+        grind only (known.test.ensures.value, hlt, hc.3, hx, hy, hz, cl, lanes, elements, known.lanes-test.is,
+            known.splat-xi_v.ensures.value, known.splat-yi_v.ensures.value, known.splat-zi_v.ensures.value,
+            known.splat-sx_v.ensures.value, known.splat-sy_v.ensures.value, known.splat-sz_v.ensures.value,
+            known.splat-cut2_v.ensures.value) in
+    elim known.if-test.branch
+    [ inl way ↦
+        let evx = elem_lane_f64 known.to_array-vx_a.result known.lanes.l known.lanes.l way.element-vx_a.value omega way.element-vx_a.is in
+        let evy = elem_lane_f64 known.to_array-vy_a.result known.lanes.l known.lanes.l way.element-vy_a.value omega way.element-vy_a.is in
+        let evz = elem_lane_f64 known.to_array-vz_a.result known.lanes.l known.lanes.l way.element-vz_a.value omega way.element-vz_a.is in
+        let ed2 = elem_lane_f64 known.to_array-d2_a.result known.lanes.l known.lanes.l way.element-d2_a.value omega way.element-d2_a.is in
+        ( omega
+        , omega
+        , omega
+        , grind only (eq_next, hstep, htest, way.if-test.is, way.n_passing.is, way.n_passing-is, known.lanes.invariant.3)
+        , grind only (lengths, known.lanes.invariant.4, way.out_idx-is)
+        , grind only (lengths, known.lanes.invariant.5, way.out_vx-is)
+        , grind only (lengths, known.lanes.invariant.6, way.out_vy-is)
+        , grind only (lengths, known.lanes.invariant.7, way.out_vz-is)
+        , grind only (lengths, known.lanes.invariant.8, way.out_d2-is)
+        , λ m lt.
+            let cases : (m < known.lanes.n_passing) ⊎ (m ≡ known.lanes.n_passing) = omega in
+            elim cases
+            [ inl ltm ↦
+                let prev = known.lanes.invariant.9 m ltm in
+                let hidx : get_or known.if-test.out_idx m 0 ≡ get_or known.lanes.out_idx m 0 =
+                    grind only (elements, ltm, way.out_idx-is, known.lanes.invariant.2, known.lanes.invariant.4, known.requires, known.lanes.invariant.1, known.lanes-test.is) in
+                ( grind_qf only (prev.0, hidx, known.l.is)
+                , grind_qf only (prev.1, hidx)
+                , grind only (prev.2, hidx, elements, ltm, way.out_vx-is, known.lanes.invariant.2, known.lanes.invariant.5, known.requires, known.lanes.invariant.1, known.lanes-test.is)
+                , grind only (prev.3, hidx, elements, ltm, way.out_vy-is, known.lanes.invariant.2, known.lanes.invariant.6, known.requires, known.lanes.invariant.1, known.lanes-test.is)
+                , grind only (prev.4, hidx, elements, ltm, way.out_vz-is, known.lanes.invariant.2, known.lanes.invariant.7, known.requires, known.lanes.invariant.1, known.lanes-test.is)
+                , grind only (prev.5, hidx, elements, ltm, way.out_d2-is, known.lanes.invariant.2, known.lanes.invariant.8, known.requires, known.lanes.invariant.1, known.lanes-test.is)
+                )
+            | inr eqm ↦
+                let hidx : get_or known.if-test.out_idx m 0 ≡ idx0 =
+                    grind only (elements, eqm, way.out_idx-is, known.lanes.invariant.2, known.lanes.invariant.4, known.requires, known.lanes.invariant.1, known.lanes-test.is) in
+                ( grind_qf only (hidx, known.l.is)
+                , grind_qf only (hidx, htest, way.if-test.is)
+                , grind only (hidx, evx, hc.0, hx, elements, lanes, eqm, way.out_vx-is, known.lanes.invariant.2, known.lanes.invariant.5, known.requires, known.lanes.invariant.1, known.lanes-test.is,
+                    known.to_array-vx_a.ensures.value, known.splat-xi_v.ensures.value, known.splat-sx_v.ensures.value)
+                , grind only (hidx, evy, hc.1, hy, elements, lanes, eqm, way.out_vy-is, known.lanes.invariant.2, known.lanes.invariant.6, known.requires, known.lanes.invariant.1, known.lanes-test.is,
+                    known.to_array-vy_a.ensures.value, known.splat-yi_v.ensures.value, known.splat-sy_v.ensures.value)
+                , grind only (hidx, evz, hc.2, hz, elements, lanes, eqm, way.out_vz-is, known.lanes.invariant.2, known.lanes.invariant.7, known.requires, known.lanes.invariant.1, known.lanes-test.is,
+                    known.to_array-vz_a.ensures.value, known.splat-zi_v.ensures.value, known.splat-sz_v.ensures.value)
+                , grind only (hidx, ed2, hc.3, hx, hy, hz, elements, lanes, eqm, way.out_d2-is, known.lanes.invariant.2, known.lanes.invariant.8, known.requires, known.lanes.invariant.1, known.lanes-test.is,
+                    known.to_array-d2_a.ensures.value,
+                    known.splat-xi_v.ensures.value, known.splat-yi_v.ensures.value, known.splat-zi_v.ensures.value,
+                    known.splat-sx_v.ensures.value, known.splat-sy_v.ensures.value, known.splat-sz_v.ensures.value)
+                )
+            ]
+        )
+    | inr way ↦
+        ( omega
+        , omega
+        , omega
+        , grind only (eq_next, hstep, htest, way.if-test.is, way.n_passing-is, known.lanes.invariant.3)
+        , grind_qf only (known.lanes.invariant.4, way.out_idx-is)
+        , grind_qf only (known.lanes.invariant.5, way.out_vx-is)
+        , grind_qf only (known.lanes.invariant.6, way.out_vy-is)
+        , grind_qf only (known.lanes.invariant.7, way.out_vz-is)
+        , grind_qf only (known.lanes.invariant.8, way.out_d2-is)
+        , λ m lt.
+            let prev = known.lanes.invariant.9 m (omega lt) in
+            ( grind_qf only (prev.0, way.out_idx-is, known.l.is)
+            , grind_qf only (prev.1, way.out_idx-is)
+            , grind_qf only (prev.2, way.out_idx-is, way.out_vx-is)
+            , grind_qf only (prev.3, way.out_idx-is, way.out_vy-is)
+            , grind_qf only (prev.4, way.out_idx-is, way.out_vz-is)
+            , grind_qf only (prev.5, way.out_idx-is, way.out_d2-is)
+            )
+        )
+    ]
+
+pub vesin_filter_chunk_opt-tail-preserved {𝓁} : needs.vesin_filter_chunk_opt-tail-preserved-goal {𝓁}
+vesin_filter_chunk_opt-tail-preserved known =
+    let hstep = count_prefix_step known.args.x.now known.args.y.now known.args.z.now
+        known.args.xi known.args.yi known.args.zi known.args.sx known.args.sy known.args.sz
+        known.args.cutoff2 known.tail.j in
+    let hx = elem_lane_f64 known.args.x.now known.tail.j known.tail.j known.element-x.value omega known.element-x.is in
+    let hy = elem_lane_f64 known.args.y.now known.tail.j known.tail.j known.element-y.value omega known.element-y.is in
+    let hz = elem_lane_f64 known.args.z.now known.tail.j known.tail.j known.element-z.value omega known.element-z.is in
+    elim known.if-d2-cutoff2.branch
+    [ inl way ↦
+        ( omega
+        , omega
+        , grind (hstep, hx, hy, hz, canon, way.if-d2-cutoff2.is, way.n_passing.is, way.n_passing-is)
+        , grind only (lengths, known.tail.invariant.3, way.out_idx-is)
+        , grind only (lengths, known.tail.invariant.4, way.out_vx-is)
+        , grind only (lengths, known.tail.invariant.5, way.out_vy-is)
+        , grind only (lengths, known.tail.invariant.6, way.out_vz-is)
+        , grind only (lengths, known.tail.invariant.7, way.out_d2-is)
+        , λ m lt.
+            let cases : (m < known.tail.n_passing) ⊎ (m ≡ known.tail.n_passing) = omega in
+            elim cases
+            [ inl ltm ↦
+                let prev = known.tail.invariant.8 m ltm in
+                let hidx : get_or known.if-d2-cutoff2.out_idx m 0 ≡ get_or known.tail.out_idx m 0 =
+                    grind only (elements, ltm, way.out_idx-is, known.tail.invariant.1, known.tail.invariant.3, known.requires, known.tail-test.is) in
+                ( grind_qf only (prev.0, hidx, known.j.is)
+                , grind_qf only (prev.1, hidx)
+                , grind only (prev.2, hidx, elements, ltm, way.out_vx-is, known.tail.invariant.1, known.tail.invariant.4, known.requires, known.tail-test.is)
+                , grind only (prev.3, hidx, elements, ltm, way.out_vy-is, known.tail.invariant.1, known.tail.invariant.5, known.requires, known.tail-test.is)
+                , grind only (prev.4, hidx, elements, ltm, way.out_vz-is, known.tail.invariant.1, known.tail.invariant.6, known.requires, known.tail-test.is)
+                , grind only (prev.5, hidx, elements, ltm, way.out_d2-is, known.tail.invariant.1, known.tail.invariant.7, known.requires, known.tail-test.is)
+                )
+            | inr eqm ↦
+                let hidx : get_or known.if-d2-cutoff2.out_idx m 0 ≡ known.tail.j =
+                    grind only (elements, eqm, way.out_idx-is, known.tail.invariant.1, known.tail.invariant.3, known.requires, known.tail-test.is) in
+                ( grind_qf only (hidx, known.j.is)
+                , grind only (hidx, hx, hy, hz, canon, way.if-d2-cutoff2.is,
+                    known.sub64.ensures, known.add64-vx.ensures,
+                    known.sub64-2.ensures, known.add64-vy.ensures,
+                    known.sub64-3.ensures, known.add64-vz.ensures,
+                    known.mul64.ensures, known.mul64-2.ensures, known.mul64-3.ensures,
+                    known.add64.ensures, known.add64-d2.ensures)
+                , grind only (hidx, hx, canon, elements, eqm, way.out_vx-is, known.tail.invariant.1, known.tail.invariant.4, known.requires, known.tail-test.is, known.sub64.ensures, known.add64-vx.ensures)
+                , grind only (hidx, hy, canon, elements, eqm, way.out_vy-is, known.tail.invariant.1, known.tail.invariant.5, known.requires, known.tail-test.is, known.sub64-2.ensures, known.add64-vy.ensures)
+                , grind only (hidx, hz, canon, elements, eqm, way.out_vz-is, known.tail.invariant.1, known.tail.invariant.6, known.requires, known.tail-test.is, known.sub64-3.ensures, known.add64-vz.ensures)
+                , grind only (hidx, hx, hy, hz, canon, elements, eqm, way.out_d2-is, known.tail.invariant.1, known.tail.invariant.7, known.requires, known.tail-test.is,
+                    known.sub64.ensures, known.add64-vx.ensures,
+                    known.sub64-2.ensures, known.add64-vy.ensures,
+                    known.sub64-3.ensures, known.add64-vz.ensures,
+                    known.mul64.ensures, known.mul64-2.ensures, known.mul64-3.ensures,
+                    known.add64.ensures, known.add64-d2.ensures)
+                )
+            ]
+        )
+    | inr way ↦
+        ( omega
+        , omega
+        , grind (hstep, hx, hy, hz, canon, way.if-d2-cutoff2.is, way.n_passing-is)
+        , grind_qf only (known.tail.invariant.3, way.out_idx-is)
+        , grind_qf only (known.tail.invariant.4, way.out_vx-is)
+        , grind_qf only (known.tail.invariant.5, way.out_vy-is)
+        , grind_qf only (known.tail.invariant.6, way.out_vz-is)
+        , grind_qf only (known.tail.invariant.7, way.out_d2-is)
+        , λ m lt.
+            let prev = known.tail.invariant.8 m (omega lt) in
+            ( grind_qf only (prev.0, way.out_idx-is, known.j.is)
+            , grind_qf only (prev.1, way.out_idx-is)
+            , grind_qf only (prev.2, way.out_idx-is, way.out_vx-is)
+            , grind_qf only (prev.3, way.out_idx-is, way.out_vy-is)
+            , grind_qf only (prev.4, way.out_idx-is, way.out_vz-is)
+            , grind_qf only (prev.5, way.out_idx-is, way.out_d2-is)
+            )
+        )
+    ]

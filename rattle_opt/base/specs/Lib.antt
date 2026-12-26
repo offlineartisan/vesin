@@ -1,0 +1,75 @@
+-- vesin_base: exact IEEE-754 binary64 (Regime B, 0 ULP) specification for
+-- vesin/src/cpu/cell_list.cpp shifted squared-distance cutoff filtering.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.dsp_core.specs.Lanes use lane_f64
+from RattleIeee.Arithmetic use add, mul, sqrt, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64
+from std.Bool use Bool, cond
+from std.List use List
+from std.Path use ap, ◌≡◌
+
+-- Exact `(x_j - x_i) + shift` order required by `vesin/src/cpu/cell_list.cpp`.
+abbrev pub shifted_delta64 : Float → Float → Float → Float
+shifted_delta64 xj xi sx = add binary64 (sub binary64 xj xi) sx
+
+-- Exact `((vx * vx) + (vy * vy)) + (vz * vz)` without FMA contraction.
+abbrev pub cell_dist2_64 :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float → Float
+cell_dist2_64 xj yj zj xi yi zi sx sy sz =
+    let vx = shifted_delta64 xj xi sx in
+    let vy = shifted_delta64 yj yi sy in
+    let vz = shifted_delta64 zj zi sz in
+    add binary64 (add binary64 (mul binary64 vx vx) (mul binary64 vy vy)) (mul binary64 vz vz)
+
+-- Exact IEEE-754 ordered less-than predicate (`distance2 < cutoff2`).
+abbrev pub is_hit64 :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float → Float → Bool
+is_hit64 xj yj zj xi yi zi sx sy sz cutoff2 =
+    lt (cell_dist2_64 xj yj zj xi yi zi sx sy sz) cutoff2
+
+-- Indicator (1 if hit, 0 otherwise) for candidate `k`.
+abbrev pub hit_bit64 :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float → Float → ℕ
+hit_bit64 xj yj zj xi yi zi sx sy sz cutoff2 =
+    cond (is_hit64 xj yj zj xi yi zi sx sy sz cutoff2) 1 0
+
+-- Number of hits in `[0, k)` for SoA coordinate arrays `xs, ys, zs`.
+abbrev pub count_prefix :
+    List Float → List Float → List Float →
+    Float → Float → Float → Float → Float → Float → Float → ℕ → ℕ
+count_prefix _ _ _ _ _ _ _ _ _ _ zero = 0
+count_prefix xs ys zs xi yi zi sx sy sz cutoff2 (suc k) =
+    count_prefix xs ys zs xi yi zi sx sy sz cutoff2 k
+    + hit_bit64 (lane_f64 xs k) (lane_f64 ys k) (lane_f64 zs k) xi yi zi sx sy sz cutoff2
+
+-- Exact IEEE-754 binary64 square root specification.
+abbrev pub dist_sqrt64 : Float → Float
+dist_sqrt64 d2 = sqrt binary64 d2
+
+-- Step lemma bridging `j + 1` (native addition) and `suc j` (pattern match in `count_prefix`).
+pub count_prefix_step :
+    (xs ys zs : List Float) (xi yi zi sx sy sz cutoff2 : Float) (j : ℕ)
+    → count_prefix xs ys zs xi yi zi sx sy sz cutoff2 (j + 1)
+      ≡ count_prefix xs ys zs xi yi zi sx sy sz cutoff2 j
+        + hit_bit64 (lane_f64 xs j) (lane_f64 ys j) (lane_f64 zs j) xi yi zi sx sy sz cutoff2
+count_prefix_step xs ys zs xi yi zi sx sy sz cutoff2 j =
+    let eq : j + 1 ≡ suc j = omega in
+    ap (count_prefix xs ys zs xi yi zi sx sy sz cutoff2) eq
+
+-- 4-step lemma bridging `j + 4` for 4-lane `f64x4` SIMD loops.
+pub count_prefix_step4 :
+    (xs ys zs : List Float) (xi yi zi sx sy sz cutoff2 : Float) (j : ℕ)
+    → count_prefix xs ys zs xi yi zi sx sy sz cutoff2 (j + 4)
+      ≡ count_prefix xs ys zs xi yi zi sx sy sz cutoff2 j
+        + hit_bit64 (lane_f64 xs j) (lane_f64 ys j) (lane_f64 zs j) xi yi zi sx sy sz cutoff2
+        + hit_bit64 (lane_f64 xs (j + 1)) (lane_f64 ys (j + 1)) (lane_f64 zs (j + 1)) xi yi zi sx sy sz cutoff2
+        + hit_bit64 (lane_f64 xs (j + 2)) (lane_f64 ys (j + 2)) (lane_f64 zs (j + 2)) xi yi zi sx sy sz cutoff2
+        + hit_bit64 (lane_f64 xs (j + 3)) (lane_f64 ys (j + 3)) (lane_f64 zs (j + 3)) xi yi zi sx sy sz cutoff2
+count_prefix_step4 xs ys zs xi yi zi sx sy sz cutoff2 j =
+    let e4 : j + 4 ≡ suc (suc (suc (suc j))) = omega in
+    let h0 : count_prefix xs ys zs xi yi zi sx sy sz cutoff2 (j + 4)
+           ≡ count_prefix xs ys zs xi yi zi sx sy sz cutoff2 (suc (suc (suc (suc j)))) =
+        ap (count_prefix xs ys zs xi yi zi sx sy sz cutoff2) e4 in
+    grind (h0)

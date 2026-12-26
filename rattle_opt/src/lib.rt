@@ -1,0 +1,251 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge exporting proved `vesin_base` (scalar) and `vesin_opt` (4-lane AVX2 `f64x4`)
+//! shifted-cell squared-distance and cutoff-filtering kernels.
+
+// ============================================================================
+// Baseline (`vesin_base`) exports
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vesin_rattle_cell_dist2_base(
+    x: &[f64],
+    y: &[f64],
+    z: &[f64],
+    xi: f64,
+    yi: f64,
+    zi: f64,
+    sx: f64,
+    sy: f64,
+    sz: f64,
+    cutoff2: f64,
+    n: usize,
+    out_vx: &mut [f64],
+    out_vy: &mut [f64],
+    out_vz: &mut [f64],
+    out_d2: &mut [f64],
+) -> usize
+    requires {
+        (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+        × (n ≤ length out_vx.old)
+        × (n ≤ length out_vy.old)
+        × (n ≤ length out_vz.old)
+        × (n ≤ length out_d2.old)
+    }
+    ensures {
+        (length out_vx.new ≡ length out_vx.old)
+        × (length out_vy.new ≡ length out_vy.old)
+        × (length out_vz.new ≡ length out_vz.old)
+        × (length out_d2.new ≡ length out_d2.old)
+        × (result ≤ n)
+    }
+{
+    vesin_base::vesin_cell_dist2_base(
+        x, y, z, xi, yi, zi, sx, sy, sz, cutoff2, n, out_vx, out_vy, out_vz, out_d2,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vesin_rattle_count_in_range_base(
+    x: &[f64],
+    y: &[f64],
+    z: &[f64],
+    xi: f64,
+    yi: f64,
+    zi: f64,
+    sx: f64,
+    sy: f64,
+    sz: f64,
+    cutoff2: f64,
+    n: usize,
+) -> usize
+    requires {
+        (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+    }
+    ensures { result ≤ n }
+{
+    vesin_base::vesin_count_in_range_base(x, y, z, xi, yi, zi, sx, sy, sz, cutoff2, n)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vesin_rattle_filter_chunk_base(
+    x: &[f64],
+    y: &[f64],
+    z: &[f64],
+    xi: f64,
+    yi: f64,
+    zi: f64,
+    sx: f64,
+    sy: f64,
+    sz: f64,
+    cutoff2: f64,
+    n: usize,
+    out_idx: &mut [u32],
+    out_vx: &mut [f64],
+    out_vy: &mut [f64],
+    out_vz: &mut [f64],
+    out_d2: &mut [f64],
+) -> usize
+    requires {
+        (n ≤ 128)
+        × (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+        × (n ≤ length out_idx.old)
+        × (n ≤ length out_vx.old)
+        × (n ≤ length out_vy.old)
+        × (n ≤ length out_vz.old)
+        × (n ≤ length out_d2.old)
+    }
+    ensures {
+        (length out_idx.new ≡ length out_idx.old)
+        × (length out_vx.new ≡ length out_vx.old)
+        × (length out_vy.new ≡ length out_vy.old)
+        × (length out_vz.new ≡ length out_vz.old)
+        × (length out_d2.new ≡ length out_d2.old)
+        × (result ≤ n)
+    }
+{
+    vesin_base::vesin_filter_chunk_base(
+        x, y, z, xi, yi, zi, sx, sy, sz, cutoff2, n, out_idx, out_vx, out_vy, out_vz, out_d2,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vesin_rattle_sqrt_dists_base(in_d2: &[f64], n: usize, out_d: &mut [f64])
+    requires {
+        (n ≤ length in_d2.now)
+        × (n ≤ length out_d.old)
+    }
+    ensures { length out_d.new ≡ length out_d.old }
+{
+    vesin_base::vesin_sqrt_dists_base(in_d2, n, out_d);
+}
+
+// ============================================================================
+// Optimized AVX2 f64x4 (`vesin_opt`) exports
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vesin_rattle_cell_dist2_opt(
+    x: &[f64],
+    y: &[f64],
+    z: &[f64],
+    xi: f64,
+    yi: f64,
+    zi: f64,
+    sx: f64,
+    sy: f64,
+    sz: f64,
+    cutoff2: f64,
+    n: usize,
+    out_vx: &mut [f64],
+    out_vy: &mut [f64],
+    out_vz: &mut [f64],
+    out_d2: &mut [f64],
+) -> usize
+    requires {
+        (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+        × (n ≤ length out_vx.old)
+        × (n ≤ length out_vy.old)
+        × (n ≤ length out_vz.old)
+        × (n ≤ length out_d2.old)
+    }
+    ensures {
+        (length out_vx.new ≡ length out_vx.old)
+        × (length out_vy.new ≡ length out_vy.old)
+        × (length out_vz.new ≡ length out_vz.old)
+        × (length out_d2.new ≡ length out_d2.old)
+        × (result ≤ n)
+    }
+{
+    vesin_opt::vesin_cell_dist2_opt(
+        x, y, z, xi, yi, zi, sx, sy, sz, cutoff2, n, out_vx, out_vy, out_vz, out_d2,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vesin_rattle_count_in_range_opt(
+    x: &[f64],
+    y: &[f64],
+    z: &[f64],
+    xi: f64,
+    yi: f64,
+    zi: f64,
+    sx: f64,
+    sy: f64,
+    sz: f64,
+    cutoff2: f64,
+    n: usize,
+) -> usize
+    requires {
+        (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+    }
+    ensures { result ≤ n }
+{
+    vesin_opt::vesin_count_in_range_opt(x, y, z, xi, yi, zi, sx, sy, sz, cutoff2, n)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vesin_rattle_filter_chunk_opt(
+    x: &[f64],
+    y: &[f64],
+    z: &[f64],
+    xi: f64,
+    yi: f64,
+    zi: f64,
+    sx: f64,
+    sy: f64,
+    sz: f64,
+    cutoff2: f64,
+    n: usize,
+    out_idx: &mut [u32],
+    out_vx: &mut [f64],
+    out_vy: &mut [f64],
+    out_vz: &mut [f64],
+    out_d2: &mut [f64],
+) -> usize
+    requires {
+        (n ≤ 128)
+        × (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+        × (n ≤ length out_idx.old)
+        × (n ≤ length out_vx.old)
+        × (n ≤ length out_vy.old)
+        × (n ≤ length out_vz.old)
+        × (n ≤ length out_d2.old)
+    }
+    ensures {
+        (length out_idx.new ≡ length out_idx.old)
+        × (length out_vx.new ≡ length out_vx.old)
+        × (length out_vy.new ≡ length out_vy.old)
+        × (length out_vz.new ≡ length out_vz.old)
+        × (length out_d2.new ≡ length out_d2.old)
+        × (result ≤ n)
+    }
+{
+    vesin_opt::vesin_filter_chunk_opt(
+        x, y, z, xi, yi, zi, sx, sy, sz, cutoff2, n, out_idx, out_vx, out_vy, out_vz, out_d2,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vesin_rattle_sqrt_dists_opt(in_d2: &[f64], n: usize, out_d: &mut [f64])
+    requires {
+        (n ≤ length in_d2.now)
+        × (n ≤ length out_d.old)
+    }
+    ensures { length out_d.new ≡ length out_d.old }
+{
+    vesin_opt::vesin_sqrt_dists_opt(in_d2, n, out_d);
+}
